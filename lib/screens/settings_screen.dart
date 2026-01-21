@@ -4,7 +4,9 @@ import 'package:flutter_animate/flutter_animate.dart';
 import '../utils/app_localizations.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final Function(Locale)? onLanguageChanged;
+  
+  const SettingsScreen({super.key, this.onLanguageChanged});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -61,6 +63,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
+                    const Spacer(),
+                    _buildCompactLanguageToggle(localizations),
                   ],
                 ),
                 
@@ -239,7 +243,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _buildLanguageOption(String code, String flag, String name, bool isSelected) {
     return GestureDetector(
       onTap: () {
-        // This would typically change the app's locale
+        final locale = Locale(code, '');
+        widget.onLanguageChanged?.call(locale);
         setState(() {});
       },
       child: Container(
@@ -269,6 +274,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
+
+  Widget _buildCompactLanguageToggle(AppLocalizations localizations) {
+    final currentLanguage = Localizations.localeOf(context).languageCode;
+    
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.2),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildCompactLanguageButton('en', '🇺🇸', currentLanguage),
+          _buildCompactLanguageButton('es', '🇪🇸', currentLanguage),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompactLanguageButton(String languageCode, String flag, String currentLanguage) {
+    final isSelected = currentLanguage == languageCode;
+    
+    return GestureDetector(
+      onTap: () {
+        if (!isSelected) {
+          final locale = Locale(languageCode, '');
+          widget.onLanguageChanged?.call(locale);
+          setState(() {});
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Text(
+          flag,
+          style: TextStyle(
+            fontSize: 20,
+            color: isSelected ? const Color(0xFF4A90E2) : Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
 
   Widget _buildBackButton(AppLocalizations localizations) {
     return GestureDetector(

@@ -7,15 +7,20 @@ import 'package:animated_text_kit/animated_text_kit.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shimmer/shimmer.dart';
 import 'dart:math' as math;
+import 'dart:async';
 
 import '../utils/app_localizations.dart';
 import '../utils/measurement_data.dart';
 import '../utils/tts_helper.dart';
+import '../utils/level_data.dart';
 
 class GameScreen extends StatefulWidget {
   final String? initialMode;
+  final int? levelId;
+  final Function(Locale)? onLanguageChanged;
   
-  const GameScreen({super.key, this.initialMode});
+  const GameScreen({super.key, this.initialMode, this.levelId, this.onLanguageChanged});
+
 
   @override
   State<GameScreen> createState() => _GameScreenState();
@@ -28,6 +33,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   String _currentMode = 'learn';
   
   bool _ttsInitialized = false;
+  bool _audioUnlocked = false;
+  bool _showSoundPrompt = true;
+  double? _lastSpokenSliceTarget;
   
   // Game animation controllers
   late AnimationController _characterController;
@@ -38,10 +46,36 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   late Animation<double> _starScale;
   late Animation<double> _celebrationRotation;
   late Animation<double> _floatAnimation;
+
+  // Interactive Lesson State
+  int _lessonStep = 0; // 0: Intro, 1: Action (Drag), 2: Success
+  bool _lessonComplete = false;
+  
+  // Slicing Game Animation
+  late AnimationController _knifeController;
+  double _sliceOffset = 0.0; // Distance the sliced piece moves away
+  int _selectedInches = 1;
+  String _sliceFeedback = '';
+  Color _sliceFeedbackColor = Colors.transparent;
+  double _sliceDragAccumulator = 0.0;
+
+  
+  // Tape Measure State
+  double _currentTapeLength = 50.0; // Starting width (housing only)
+  final double _targetTapeLength = 250.0; // Target width to match object
+  
+  // Catching Game State
+  List<ActiveBug> _activeBugs = [];
+  Timer? _spawnTimer;
+  int _caughtCount = 0;
   
   double _characterProgress = 0.0; // 0.0 to 1.0
   bool _showStar = false;
   bool _isAnimating = false;
+
+  // New Progression State
+  bool _learnCompleted = false;
+  bool _gameCompleted = false;
   
   // Drag-and-Drop Matching Game state
   final math.Random _random = math.Random();
@@ -69,10 +103,25 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   
   bool _isSpeaking = false;
   
-  Future<void> _speak(String text, {String? language}) async {
-    if (_isSpeaking) return; // Prevent multiple simultaneous calls
+  Future<void> _speak(String text, {String? language, bool interrupt = false}) async {
+    if (_isSpeaking && !interrupt) return; // Prevent multiple simultaneous calls
     
     try {
+      final normalized = text.toLowerCase();
+      final hasNumber = RegExp(r'[0-9]').hasMatch(normalized);
+      final hasInchWord = normalized.contains('inch') || normalized.contains('pulgad');
+      final hasCmWord = normalized.contains('cm') ||
+          normalized.contains('centim') ||
+          normalized.contains('centím');
+      if (!hasNumber || !(hasInchWord || hasCmWord)) return;
+      if (interrupt) {
+        _isSpeaking = false;
+        try {
+          await _flutterTts.stop();
+        } catch (e) {
+          // Ignore stop errors - TTS is optional
+        }
+      }
       _isSpeaking = true;
       
       // Try web SpeechSynthesis first (more reliable on web)
@@ -86,8 +135,21 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       _isSpeaking = false;
     }
   }
+
+  Future<void> _unlockAudio() async {
+    if (_audioUnlocked) return;
+    _audioUnlocked = true;
+    _showSoundPrompt = false;
+    try {
+      await _audioPlayer.setVolume(1.0);
+      await _audioPlayer.play(AssetSource('sounds/correct.mp3'));
+    } catch (e) {
+      // Ignore audio unlock errors
+    }
+  }
   
   Future<void> _speakUnit(double value, MeasurementUnit unit, AppLocalizations localizations) async {
+    if (unit.symbol != 'in' && unit.symbol != 'cm') return;
     final unitName = localizations.isEnglish ? unit.nameEn : unit.nameEs;
     // Handle pluralization
     String pluralUnit;
@@ -119,6 +181,231 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     final text = '$valueText $pluralUnit';
     await _speak(text, language: localizations.isEnglish ? 'en' : 'es');
   }
+
+  Future<void> _speakInstruction(Level level) async {
+    final localizations = AppLocalizations.of(context);
+    final instruction = localizations.isEnglish ? level.instructionEn : level.instructionEs;
+    await _speak(instruction, language: localizations.isEnglish ? 'en' : 'es');
+  }
+
+  void _speakInchesValue(double value, AppLocalizations localizations) {
+    final unit = MeasurementData.getUnitBySymbol('in');
+    if (unit == null) return;
+    _speakUnit(value, unit, localizations);
+  }
+
+  void _scheduleSliceTargetAnnouncement(double target, AppLocalizations localizations) {
+    if (_lastSpokenSliceTarget == target) return;
+    _lastSpokenSliceTarget = target;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _speakInchesValue(target, localizations);
+    });
+  }
+
+  Future<void> _onSliceAttempt(double currentTarget, AppLocalizations localizations) async {
+    await _knifeController.forward();
+    _audioPlayer.play(AssetSource('sounds/chop.mp3'));
+
+    final bool isCorrect = _selectedInches == currentTarget.toInt();
+    if (isCorrect) {
+      _playCorrectSound();
+      _speak(
+        localizations.isEnglish
+            ? 'Correct. ${currentTarget.toInt()} inches.'
+            : 'Correcto. ${currentTarget.toInt()} pulgadas.',
+        language: localizations.isEnglish ? 'en' : 'es',
+      );
+      _confettiController.play();
+      setState(() {
+        _sliceFeedback = localizations.isEnglish ? 'Perfect slice!' : '¡Corte perfecto!';
+        _sliceFeedbackColor = Colors.greenAccent;
+      });
+      Timer(const Duration(milliseconds: 800), () {
+        setState(() {
+          _caughtCount++;
+        });
+        if (_caughtCount >= 5) {
+          _gameCompleted = true;
+          _showLevelCompleteDialog();
+        }
+      });
+    } else {
+      _playWrongSound();
+      _speak(
+        localizations.isEnglish
+            ? 'Wrong. ${currentTarget.toInt()} inches.'
+            : 'Incorrecto. ${currentTarget.toInt()} pulgadas.',
+        language: localizations.isEnglish ? 'en' : 'es',
+      );
+      setState(() {
+        _sliceFeedback = localizations.isEnglish ? 'Try a different inch.' : 'Intenta otra pulgada.';
+        _sliceFeedbackColor = Colors.orangeAccent;
+      });
+    }
+    await _knifeController.reverse();
+    Future.delayed(const Duration(milliseconds: 900), () {
+      if (!mounted) return;
+      setState(() {
+        _sliceFeedback = '';
+        _sliceFeedbackColor = Colors.transparent;
+      });
+    });
+  }
+
+  Widget _buildPizzaTopping({required double left, required double top, required double size, required Color color}) {
+    return Positioned(
+      left: left,
+      top: top,
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 2, offset: Offset(0, 1))],
+        ),
+      ),
+    );
+  }
+
+  // --- INTERACTIVE TAPE MEASURE METHODS ---
+  Widget _buildInteractiveTapeArea(String unitSymbol) {
+    // Only show if we actually need it
+    
+    // Auto-advance step if it's 0 (since we have text bubbles now)
+    if (_lessonStep == 0) _lessonStep = 1;
+
+    return Center(
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.blue.shade50,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.blue.shade200, width: 2),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min, // Fit content
+          children: [
+             // 1. The Worm Visual
+             const Text("🐛", style: TextStyle(fontSize: 80)),
+             Container(
+               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+               decoration: BoxDecoration(color: Colors.green.withOpacity(0.2), borderRadius: BorderRadius.circular(10)),
+               child: Text(
+                 "Mr. Worm (5 cm)",
+                 style: GoogleFonts.comicNeue(fontSize: 18, fontWeight: FontWeight.bold),
+               ),
+             ),
+             
+             const SizedBox(height: 20),
+             
+             // 2. The Measure Zone (Visual Guide + Tape)
+             Stack(
+               alignment: Alignment.centerLeft,
+               children: [
+                  // Visual Guide (Where to pull to)
+                  Container(
+                     height: 60, width: 260, // 200px (5 bugs) + 60px housing offset
+                     decoration: BoxDecoration(
+                       border: Border(bottom: BorderSide(color: Colors.black12, width: 2, style: BorderStyle.solid))
+                     ),
+                     alignment: Alignment.centerRight,
+                     child: Opacity(opacity: 0.3, child: Text("Pull to here! 🚩", style: GoogleFonts.comicNeue(fontSize: 14))),
+                  ),
+                  
+                  // The Tape Measure
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                       // Housing
+                       Container(
+                         width: 60, height: 60,
+                         decoration: BoxDecoration(
+                            color: Colors.orange,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.black, width: 3),
+                            boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0,2))],
+                         ),
+                         child: const Center(child: Icon(Icons.straighten, color: Colors.white, size: 30)),
+                       ),
+                       
+                       // Yellow Tape
+                       Container(
+                         width: _currentTapeLength,
+                         height: 45,
+                         decoration: BoxDecoration(
+                            color: Colors.yellow,
+                            border: Border.symmetric(horizontal: BorderSide(color: Colors.black, width: 2)),
+                         ),
+                         alignment: Alignment.centerLeft,
+                         child: ClipRect(
+                            child: Row(
+                               mainAxisSize: MainAxisSize.min,
+                               children: List.generate(
+                                  (_currentTapeLength / 40).floor(), 
+                                  (index) => const Padding(
+                                     padding: EdgeInsets.symmetric(horizontal: 2.0),
+                                     child: Text('🐞', style: TextStyle(fontSize: 24)),
+                                  )
+                               ),
+                            ),
+                         ),
+                       ),
+                       
+                       // Handle
+                       GestureDetector(
+                          onHorizontalDragUpdate: (details) {
+                             if (_lessonStep == 1) {
+                                setState(() {
+                                   _currentTapeLength += details.delta.dx;
+                                   if (_currentTapeLength < 10) _currentTapeLength = 10;
+                                   if (_currentTapeLength > 240) _currentTapeLength = 240; 
+                                });
+                             }
+                          },
+                          onHorizontalDragEnd: (details) {
+                             if ((_currentTapeLength - 200).abs() < 30) {
+                                setState(() {
+                                   _lessonStep = 2; // Success
+                                   _currentTapeLength = 200;
+                                   _confettiController.play();
+                                   _playCorrectSound();
+                                });
+                                final unit = MeasurementData.getUnitBySymbol('cm');
+                                if (unit != null) {
+                                  _speakUnit(5, unit, AppLocalizations.of(context));
+                                }
+                             }
+                          },
+                          child: Container(
+                             width: 50, height: 50,
+                             decoration: BoxDecoration(color: Colors.grey.shade300, border: Border.all(color: Colors.black, width: 2), borderRadius: BorderRadius.circular(5)),
+                             child: const Icon(Icons.arrow_forward, color: Colors.black),
+                          ),
+                       ),
+                    ],
+                  ),
+               ],
+             ),
+             
+             const SizedBox(height: 20),
+             
+             // 3. Result Text
+             Text(
+                _lessonStep == 2 
+                   ? "5 Ladybugs = 5 cm!" 
+                   : (_currentTapeLength > 60) 
+                       ? "${(_currentTapeLength / 40).floor()} Ladybugs..." 
+                       : "Pull the tape!",
+                style: GoogleFonts.fredoka(color: _lessonStep == 2 ? Colors.green : Colors.black54, fontSize: 24, fontWeight: FontWeight.bold),
+             ),
+          ],
+        ),
+      ),
+    );
+  }
   
   @override
   void didChangeDependencies() {
@@ -132,7 +419,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   // Game mode variables (legacy - may not be used)
   int _level = 1;
   int _currentRound = 0;
-  int _totalRounds = 10;
+  int _totalRounds = 5;
   
   // Treasure Gate Adventure game state
   List<Treasure> _treasures = [];
@@ -192,6 +479,13 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       vsync: this,
     );
     
+    _knifeController = AnimationController(
+        duration: const Duration(milliseconds: 300), 
+        vsync: this,
+        lowerBound: 0.0,
+        upperBound: 1.0, 
+    );
+    
     // Confetti controller
     _confettiController = ConfettiController(duration: const Duration(seconds: 3));
     
@@ -215,6 +509,11 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     if (widget.initialMode != null) {
       _currentMode = widget.initialMode!;
     }
+
+    if (widget.levelId != null) {
+      _currentMode = 'learn';
+    }
+
     if (_currentMode == 'quiz') {
       // Will generate in build method
     } else if (_currentMode == 'practice') {
@@ -231,7 +530,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     _objectFloatController.dispose();
     _particleController.dispose();
     _confettiController.dispose();
+    _knifeController.dispose();
     _audioPlayer.dispose();
+    _spawnTimer?.cancel(); // Cancel timer
     _practiceValueController.dispose();
     _flutterTts.stop();
     super.dispose();
@@ -258,16 +559,33 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
   double _practiceFromValue = 100;
 
+  // Helper function to get image path for an object
+  String _getImagePath(String objectName) {
+    final imageMap = {
+      'Ruler': 'assets/images/ruler.png',
+      'Ball': 'assets/images/ball.png',
+      'Book': 'assets/images/book.png',
+      'Car': 'assets/images/car.png',
+      'Apple': 'assets/images/apple.png',
+      'House': 'assets/images/house.png',
+      'Truck': 'assets/images/truck.png',
+      'Road': 'assets/images/road.png',
+      'Running Track': 'assets/images/track.png',
+      'Tree': 'assets/images/tree.png',
+    };
+    return imageMap[objectName] ?? '';
+  }
+
   void _generateNewRound() {
     final units = MeasurementData.getAllUnits();
     
-    // Reset game state
+    // Reset game state (but keep level and round progress)
     _objects.clear();
     _cards.clear();
     _draggedCard = null;
     _matchesFound = 0;
     _gameComplete = false;
-    _score = 0;
+    // Don't reset score - keep cumulative score across rounds
     
     // Visual objects with their realistic measurements - multiple unit options
     final objectTypes = [
@@ -359,11 +677,33 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       },
     ];
     
-    // Create 6 objects with realistic measurements from expanded list
-    for (int i = 0; i < 6; i++) {
-      final objectType = objectTypes[i % objectTypes.length];
-      final unitOptions = objectType['units'] as List<Map<String, dynamic>>;
+    // Adjust difficulty based on level: more objects at higher levels
+    final numObjects = 3 + (_level - 1); // Start with fewer (3) for small kids
+    final objectsToCreate = numObjects.clamp(2, 6); // Max 6 for small kids
+    
+    // Shuffle object types to get different objects each level/round
+    final shuffledObjectTypes = List<Map<String, dynamic>>.from(objectTypes);
+    
+    // Filter unit options by level allowed units if applicable
+    List<String>? allowedUnits;
+    if (widget.levelId != null) {
+      allowedUnits = LevelData.getLevel(widget.levelId!).allowedUnitSymbols;
+    }
+
+    shuffledObjectTypes.shuffle(_random);
+    
+    // Create objects with realistic measurements from expanded list
+    for (int i = 0; i < objectsToCreate; i++) {
+      final objectType = shuffledObjectTypes[i % shuffledObjectTypes.length];
+      var unitOptions = objectType['units'] as List<Map<String, dynamic>>;
       
+      // Filter if level is specified
+      if (allowedUnits != null) {
+        unitOptions = unitOptions.where((u) => allowedUnits!.contains(u['symbol'])).toList();
+      }
+
+      if (unitOptions.isEmpty) continue; // Skip if no valid units for this object in this level
+
       // Randomly choose one of the available units for this object
       final selectedUnit = unitOptions[_random.nextInt(unitOptions.length)];
       final unitSymbol = selectedUnit['symbol'] as String;
@@ -395,8 +735,10 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       isMatched: false,
     )).toList();
     
-    // Add some wrong cards as distractors
-    for (int i = 0; i < 3; i++) {
+    // Add wrong cards as distractors - more distractors at higher levels
+    final numDistractors = 2 + (_level - 1); // Level 1: 2, Level 2: 3, etc. (max 5)
+    final distractorsToAdd = numDistractors.clamp(2, 5);
+    for (int i = 0; i < distractorsToAdd; i++) {
       final wrongUnit = units[_random.nextInt(units.length)];
       final wrongValue = (1 + _random.nextInt(10)).toDouble();
       correctCards.add(MeasurementCard(
@@ -439,7 +781,13 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
         
         if (_matchesFound >= _totalMatches) {
           _gameComplete = true;
+          _gameCompleted = true; // Mark game section as done
           _confettiController.play();
+          
+          // Show Success Dialog then exit or next level
+           Future.delayed(const Duration(milliseconds: 1000), () {
+             _showLevelCompleteDialog();
+           });
         }
       } else {
         // Wrong match
@@ -453,8 +801,64 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     // Handle game over
   }
 
+  void _showLevelCompleteDialog() {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        final localizations = AppLocalizations.of(context);
+        return AlertDialog(
+           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+           backgroundColor: Colors.white,
+           title: Column(
+             children: [
+               const Text('🌟 🌟 🌟', style: TextStyle(fontSize: 30)),
+               const SizedBox(height: 10),
+               Text(
+                 localizations.isEnglish ? 'Level Complete!' : '¡Nivel Completado!',
+                 style: GoogleFonts.fredoka(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.purple),
+                 textAlign: TextAlign.center,
+               ),
+             ],
+           ),
+           content: Text(
+             localizations.isEnglish 
+                ? 'You are a measuring master!' 
+                : '¡Eres un maestro de las medidas!',
+             textAlign: TextAlign.center,
+             style: const TextStyle(fontSize: 18),
+           ),
+           actions: [
+             Center(
+               child: ElevatedButton(
+                 onPressed: () {
+                   Navigator.pop(context); // Close dialog
+                   Navigator.pop(context, {'learn': _learnCompleted, 'game': true}); // Return result
+                 },
+                 style: ElevatedButton.styleFrom(
+                   backgroundColor: Colors.green,
+                   foregroundColor: Colors.white,
+                   padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 12),
+                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                 ),
+                 child: Text(
+                   localizations.isEnglish ? 'Continue' : 'Continuar',
+                   style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                 ),
+               ),
+             )
+           ],
+        );
+      }
+    );
+  }
+
   void _playCorrectSound() async {
     try {
+      if (!_audioUnlocked) {
+        await _unlockAudio();
+        return;
+      }
       await _audioPlayer.play(AssetSource('sounds/correct.mp3'));
     } catch (e) {
       // Handle audio error gracefully
@@ -463,6 +867,10 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
   void _playWrongSound() async {
     try {
+      if (!_audioUnlocked) {
+        await _unlockAudio();
+        return;
+      }
       await _audioPlayer.play(AssetSource('sounds/wrong.mp3'));
     } catch (e) {
       // Handle audio error gracefully
@@ -474,7 +882,14 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     final localizations = AppLocalizations.of(context);
     
     return Scaffold(
-      body: Container(
+      body: GestureDetector(
+        onTapDown: (_) => setState(() {
+          _unlockAudio();
+        }),
+        behavior: HitTestBehavior.translucent,
+        child: Stack(
+          children: [
+            Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
@@ -508,6 +923,8 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                             child: const Icon(Icons.arrow_back, color: Colors.white),
                           ),
                         ),
+                        const Spacer(),
+                        _buildLanguageToggle(localizations),
                       ],
                     ),
                     const SizedBox(height: 20),
@@ -525,6 +942,26 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
               ),
             ],
           ),
+              ),
+            ),
+            if (_showSoundPrompt)
+              Positioned(
+                top: 80,
+                right: 20,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                  ),
+                  child: Text(
+                    localizations.isEnglish ? 'Tap to enable sound' : 'Toca para activar sonido',
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black87),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -532,119 +969,355 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
   Widget _buildModeSelector(AppLocalizations localizations) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      mainAxisAlignment: MainAxisAlignment.center, // Center the two tabs
       children: [
-        _buildModeButton('learn', '📚 ${localizations.isEnglish ? "Learn" : "Aprender"}', localizations),
-        _buildModeButton('practice', '🛠️ ${localizations.isEnglish ? "Practice" : "Practicar"}', localizations),
-        _buildModeButton('quiz', '🎮 ${localizations.isEnglish ? "Game" : "Juego"}', localizations),
+        Expanded(child: _buildModeButton('learn', '📚 ${localizations.isEnglish ? "Learn" : "Aprender"}', localizations, isLocked: false)),
+        const SizedBox(width: 15),
+        Expanded(child: _buildModeButton('game', '🎮 ${localizations.isEnglish ? "Game" : "Juego"}', localizations, isLocked: !_learnCompleted)),
       ],
     );
   }
 
-  Widget _buildModeButton(String mode, String label, AppLocalizations localizations) {
-    final isActive = _currentMode == mode;
+  Widget _buildLanguageToggle(AppLocalizations localizations) {
+    final currentLanguage = Localizations.localeOf(context).languageCode;
+    
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.2),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildLanguageButton('en', '🇺🇸', currentLanguage),
+          _buildLanguageButton('es', '🇪🇸', currentLanguage),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLanguageButton(String languageCode, String flag, String currentLanguage) {
+    final isSelected = currentLanguage == languageCode;
+    
     return GestureDetector(
       onTap: () {
+        if (!isSelected) {
+          final locale = Locale(languageCode, '');
+          widget.onLanguageChanged?.call(locale);
+          setState(() {}); // Force rebuild to update UI
+        }
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Text(
+          flag,
+          style: TextStyle(
+            fontSize: 20,
+            color: isSelected ? Colors.blue : Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
+
+  Widget _buildModeButton(String mode, String label, AppLocalizations localizations, {bool isLocked = false}) {
+    // If we map 'game' mode to the actual level game mode
+    bool isActive = _currentMode == mode;
+    // Map internal 'game' mode to whatever the level mode is for checking active state
+    if (mode == 'game' && _currentMode != 'learn') isActive = true;
+
+    return GestureDetector(
+      onTap: () {
+        if (isLocked) {
+             _playWrongSound();
+             // Shake or show toast?
+             ScaffoldMessenger.of(context).showSnackBar(
+               SnackBar(
+                 content: Text(localizations.isEnglish 
+                   ? "Complete the Learn section first!" 
+                   : "¡Completa la sección de Aprender primero!"),
+                 backgroundColor: Colors.orange,
+                 duration: 1.seconds,
+               ),
+             );
+             return;
+        }
+        
         setState(() {
-          _currentMode = mode;
-          if (mode == 'quiz') {
-            // Will generate when widget builds
-          } else if (mode == 'practice') {
-            _updatePracticeConversion();
+          if (mode == 'learn') {
+            _currentMode = 'learn';
+          } else {
+            // Switch to the specific game mode defined by the level
+            if (widget.levelId != null) {
+               final level = LevelData.getLevel(widget.levelId!);
+               _currentMode = level.gameMode; // 'matching', 'catching', 'lab'
+            } else {
+               _currentMode = 'matching';
+            }
           }
         });
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
-          color: isActive ? Color(0xFF8B5CF6) : Colors.white.withOpacity(0.2),
+          color: isActive ? const Color(0xFF8B5CF6) : Colors.white.withOpacity(0.2),
           borderRadius: BorderRadius.circular(25),
           border: Border.all(
             color: isActive ? Colors.white : Colors.white.withOpacity(0.3),
             width: 2,
           ),
+          boxShadow: isActive ? [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0,4))] : [],
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 14,
-            fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-          ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                color: isLocked ? Colors.white54 : Colors.white,
+                fontSize: 18,
+                fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+              ),
+            ),
+            if (isLocked) ...[
+              const SizedBox(width: 8),
+              const Icon(Icons.lock, color: Colors.white54, size: 18),
+            ],
+            if (!isLocked && mode == 'learn' && _learnCompleted) ...[
+               const SizedBox(width: 8),
+               const Icon(Icons.check_circle, color: Colors.greenAccent, size: 18),
+            ]
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildModeContent(AppLocalizations localizations) {
-    switch (_currentMode) {
-      case 'learn':
-        return _buildLearnMode(localizations);
-      case 'practice':
-        return _buildPracticeMode(localizations);
-      case 'quiz':
-        return _buildQuizMode(localizations);
-      default:
-        return _buildLearnMode(localizations);
-    }
-  }
 
   Widget _buildLearnMode(AppLocalizations localizations) {
+    
+    // Determine the unit being taught based on the level
+    String unitSymbol = 'cm';
+    if (widget.levelId != null) {
+       final level = LevelData.getLevel(widget.levelId!);
+       if (level.allowedUnitSymbols.isNotEmpty) unitSymbol = level.allowedUnitSymbols.first;
+    }
+    
+    final unit = MeasurementData.getAllUnits().firstWhere((u) => u.symbol == unitSymbol, orElse: () => MeasurementData.getAllUnits().first);
+    final unitName = localizations.isEnglish ? unit.nameEn : unit.nameEs;
+
+    // Content for the lesson
+    String introText = "Hi! I'm the $unitName! I help measure things.";
+    String actionText = "Pull the handle ➡️ to measure!";
+    String successText = "Perfect! It is 5 $unitSymbol long!";
+    
+    if (unitSymbol == 'cm') {
+       introText = localizations.isEnglish ? "Hi! I'm a Centimeter! I'm tiny like a bug." : "¡Hola! ¡Soy un Centímetro! Soy pequeño como un bicho.";
+    } else if (unitSymbol == 'm') {
+       introText = localizations.isEnglish ? "Hi! I'm a Meter! I'm big like a bush." : "¡Hola! ¡Soy un Metro! Soy grande como un arbusto.";
+    } else if (unitSymbol == 'ft') {
+       introText = localizations.isEnglish ? "Hi! I'm a Foot! I'm... like a foot!" : "¡Hola! ¡Soy un Pie! Soy... ¡como un pie!";
+    }
+
     return SingleChildScrollView(
       child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          localizations.isEnglish ? 'Learn About Measurements' : 'Aprende Sobre Medidas',
-          style: GoogleFonts.fredoka(
-            color: Colors.white,
-            fontSize: 32,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 10),
-        Text(
-          localizations.isEnglish 
-            ? 'Explore each measurement system and understand how they work!'
-            : '¡Explora cada sistema de medidas y entiende cómo funcionan!',
-          style: GoogleFonts.comicNeue(
-            color: Colors.white.withOpacity(0.9),
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 30),
-        
-        // System Overview
-        _buildSystemOverview(localizations),
-        const SizedBox(height: 30),
-        
-        // Measurement Cards
-        Text(
-          localizations.isEnglish ? 'Measurement Units' : 'Unidades de Medida',
-          style: GoogleFonts.fredoka(
-            color: Colors.white,
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 15),
-        ...MeasurementData.getAllUnits().map((unit) => 
-          _buildExpandableUnitCard(unit, localizations)
-        ).toList(),
-        const SizedBox(height: 30),
-        
-        // Comparison Tool
-        _buildComparisonTool(localizations),
-        const SizedBox(height: 30),
-        
-        // Fun Facts
-        _buildFunFactsSection(localizations),
-        const SizedBox(height: 20),
-      ],
+        children: [
+          // 1. Mascot / Intro Bubble
+          Container(
+            padding: const EdgeInsets.all(20),
+            margin: const EdgeInsets.symmetric(horizontal: 20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.black, width: 3), // High contrast border
+              boxShadow: [BoxShadow(color: Colors.black45, blurRadius: 10, offset: Offset(0,4))],
+            ),
+            child: Row(
+              children: [
+                const Text('🦊', style: TextStyle(fontSize: 50)),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Text(
+                     _lessonStep == 0 ? introText :
+                     _lessonStep == 1 ? actionText :
+                     successText,
+                     style: GoogleFonts.comicNeue(
+                       fontSize: 22, 
+                       fontWeight: FontWeight.w900, // Extra bold
+                       color: Colors.black87 // High contrast text
+                     ),
+                  ),
+                ),
+                if (_lessonStep == 0)
+                  IconButton(
+                    icon: const Icon(Icons.arrow_forward_ios, color: Colors.blue, size: 30),
+                    onPressed: () {
+                      setState(() {
+                         _lessonStep = 1;
+                         _speak(actionText);
+                      });
+                    },
+                  )
+              ],
+            ),
+          ).animate().slideY(begin: -0.5, duration: 600.ms),
+          
+          const SizedBox(height: 40),
+          
+          // 2. Interactive Area
+          if (_lessonStep > 0)
+            Container(
+              height: 350,
+              width: double.infinity,
+              margin: const EdgeInsets.symmetric(horizontal: 20),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.9), // Light background for contrast
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.white, width: 4),
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  // The Object to Measure (Top Center)
+                  Positioned(
+                    top: 20,
+                    child: Column(
+                      children: [
+                        Icon(
+                           unitSymbol == 'cm' ? Icons.bug_report : 
+                           unitSymbol == 'm' ? Icons.forest :
+                           unitSymbol == 'ft' ? Icons.pets : Icons.rocket_launch,
+                           size: 120, // Bigger Icon
+                           color: Colors.orangeAccent
+                        ),
+                        // The "Target Length" visual guide
+                        Container(
+                          margin: const EdgeInsets.only(top: 10),
+                          width: 200, 
+                          height: 8, // Thicker guide
+                          color: Colors.black26,
+                        ),
+                        Text(
+                          "Target: 5 $unitSymbol",
+                          style: GoogleFonts.fredoka(color: Colors.black54, fontSize: 24, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  ),
+                  
+                  // The Tape Measure (Bottom)
+                  Positioned(
+                    bottom: 40,
+                    left: 20, // Start from left
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        // Housing (Fixed)
+                        Container(
+                          width: 80, height: 80, // BIGGER Housing
+                          decoration: BoxDecoration(
+                            color: Colors.orange,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.black, width: 3),
+                            boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0,2))],
+                          ),
+                          child: const Center(child: Icon(Icons.straighten, color: Colors.white, size: 40)),
+                        ),
+                        
+                        // The Tape (Variable Width)
+                        Container(
+                          width: _currentTapeLength,
+                          height: 60, // BIGGER Tape Height
+                          margin: const EdgeInsets.only(bottom: 10), // Align with center of housing roughly
+                          decoration: BoxDecoration(
+                            color: Colors.yellow,
+                            border: Border.symmetric(horizontal: BorderSide(color: Colors.black, width: 2)),
+                          ),
+                          alignment: Alignment.center,
+                          child: _lessonStep == 1 
+                            ? Text(
+                                "${(_currentTapeLength / 40).toStringAsFixed(1)} $unitSymbol", 
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 28, color: Colors.black), // Bigger Text
+                              )
+                            : const SizedBox(),
+                        ),
+                        
+                        // The Handle (Draggable)
+                        GestureDetector(
+                          onHorizontalDragUpdate: (details) {
+                            if (_lessonStep == 1) {
+                              setState(() {
+                                _currentTapeLength += details.delta.dx;
+                                // Clamp length
+                                if (_currentTapeLength < 10) _currentTapeLength = 10;
+                                if (_currentTapeLength > 300) _currentTapeLength = 300;
+                              });
+                            }
+                          },
+                          onHorizontalDragEnd: (details) {
+                             // Check if close to target (200px width + safety)
+                             // Target visual width is 200.
+                             if ((_currentTapeLength - 200).abs() < 30) {
+                                // Success!
+                                setState(() {
+                                  _lessonStep = 2;
+                                  _currentTapeLength = 200; // Snap to perfect
+                                  _confettiController.play();
+                                  _audioPlayer.play(AssetSource('sounds/match_success.mp3'));
+                                  _speak(successText);
+                                });
+                             } else {
+                                // Snap back a bit if wrong
+                                // Optional: Feedback "Try again!"
+                             }
+                          },
+                          child: Container(
+                            width: 60, height: 80, // BIGGER Handle
+                            decoration: BoxDecoration(
+                              color: Colors.grey[300],
+                              borderRadius: const BorderRadius.only(topRight: Radius.circular(10), bottomRight: Radius.circular(10)),
+                              border: Border.all(color: Colors.black, width: 3),
+                              boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(2,2))],
+                            ),
+                            child: const Icon(Icons.drag_indicator, color: Colors.black54, size: 40),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            
+          if (_lessonStep == 2)
+            Padding(
+              padding: const EdgeInsets.only(top: 30),
+              child: ElevatedButton(
+                onPressed: () {
+                   Navigator.pop(context, true); // Finish level with success
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.green, // Green for go/success
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+                  elevation: 5,
+                ),
+                child: const Text("Finish Level", style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+              ).animate(onPlay: (controller) => controller.repeat(reverse: true)).scaleXY(end: 1.1, duration: 600.ms, curve: Curves.easeInOut),
+            ),
+        ],
       ),
     );
   }
+  
+  // _buildRulerWidget is no longer needed but we can leave it or remove it safely if unused.
+  // I will just not call it.
 
   Widget _buildSystemOverview(AppLocalizations localizations) {
     return Column(
@@ -891,11 +1564,503 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                   style: GoogleFonts.comicNeue(
                     color: Colors.white.withOpacity(0.9),
                     fontSize: 15,
-              height: 1.4,
-              fontWeight: FontWeight.w600,
+                  ),
+                ),
+        ],
+      ),
+    );
+  }
+
+  // Main content builder based on game mode
+  Widget _buildModeContent(AppLocalizations localizations) {
+      if (widget.levelId != null) {
+          final level = LevelData.getLevel(widget.levelId!);
+          
+          if (_currentMode == 'learn') {
+             return _buildNewLearnSection(level, localizations);
+          }
+          
+          // Game Modes
+          if (_currentMode == 'matching' || level.gameMode == 'matching') return Stack(
+            children: [
+               _buildMatchingGame(localizations),
+               _buildReviewButton(localizations),
+            ],
+          );
+          if (_currentMode == 'lab' || level.gameMode == 'lab') return Stack(
+            children: [
+              _buildPracticeMode(localizations),
+              _buildReviewButton(localizations),
+            ],
+          );
+          if (_currentMode == 'slicing' || level.gameMode == 'slicing') return Stack(
+            children: [
+              _buildSlicingGame(localizations),
+              _buildReviewButton(localizations),
+            ],
+          );
+      }
+      
+      // Fallback
+      return _buildMatchingGame(localizations);
+  }
+  
+  Widget _buildReviewButton(AppLocalizations localizations) {
+      return Positioned(
+        top: 0,
+        right: 0,
+        child: GestureDetector(
+          onTap: () {
+             setState(() {
+               _currentMode = 'learn';
+             });
+          },
+          child: Container(
+             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+             margin: const EdgeInsets.only(top: 10, right: 10), // Add margin to avoid screen edge
+             decoration: BoxDecoration(
+               color: Colors.white.withOpacity(0.9),
+               borderRadius: BorderRadius.circular(20),
+               boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 4)],
+             ),
+             child: Row(
+               children: [
+                 const Icon(Icons.menu_book, size: 16, color: Colors.blue),
+                 const SizedBox(width: 4),
+                 Text(
+                   localizations.isEnglish ? "Review" : "Repasar",
+                   style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.blue),
+                 ),
+               ],
+             ),
+          ),
+        ),
+      );
+  }
+
+  Widget _buildNewLearnSection(Level level, AppLocalizations localizations) {
+      final content = localizations.isEnglish ? level.learnContentEn : level.learnContentEs;
+      final parts = content.split('\n\n');
+      
+      // Determine if we should show the interactive tape measure
+      // We show it for Level 1 (Centimeter) and maybe others if needed
+      bool showTapeMeasure = level.id == 1; // Explicitly for Level 1
+      String unitSymbol = 'cm';
+      if (level.allowedUnitSymbols.isNotEmpty) unitSymbol = level.allowedUnitSymbols.first;
+
+      return SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 40.0),
+          child: Column(
+             children: [
+                const SizedBox(height: 20),
+                // Mascot Animation
+                GestureDetector(
+                   onTap: () => _speak(content),
+                   child: Container(
+                     width: 120, height: 120,
+                     decoration: BoxDecoration(
+                       color: Colors.white,
+                       shape: BoxShape.circle,
+                       boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 10, offset: Offset(0,5))],
+                       border: Border.all(color: Colors.orange, width: 4),
+                     ),
+                     child: Stack(
+                       children: [
+                         Center(
+                           child: Text(level.icon, style: const TextStyle(fontSize: 60)),
+                         ),
+                         Positioned(
+                           bottom: 6,
+                           right: 6,
+                           child: Container(
+                             width: 26,
+                             height: 26,
+                             decoration: BoxDecoration(
+                               color: Colors.orange,
+                               shape: BoxShape.circle,
+                               boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                             ),
+                             child: const Icon(Icons.volume_up, color: Colors.white, size: 16),
+                           ),
+                         ),
+                       ],
+                     ),
+                   ).animate(onPlay: (c) => c.repeat(reverse: true)).scaleXY(end: 1.1, duration: 2.seconds),
+                ),
+                
+                const SizedBox(height: 30),
+                
+                // Content bubbles
+                ...parts.map((part) => Container(
+                   margin: const EdgeInsets.only(bottom: 20),
+                   padding: const EdgeInsets.all(20),
+                   decoration: BoxDecoration(
+                     color: Colors.white,
+                     borderRadius: BorderRadius.circular(20).copyWith(topLeft: const Radius.circular(0)),
+                     boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 5, offset: Offset(2,2))], 
+                   ),
+                   child: Text(
+                      part,
+                      style: GoogleFonts.comicNeue(fontSize: 20, color: Colors.black87, height: 1.2),
+                   ),
+                ).animate().slideX(begin: -0.1, duration: 400.ms).fadeIn()),
+                
+                // INTERACTIVE PRACTICE AREA
+                if (showTapeMeasure) ...[
+                   // Visual Analogy
+                   Container(
+                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 5), // Reduced padding
+                     decoration: BoxDecoration(color: Colors.orange.shade100, borderRadius: BorderRadius.circular(20)),
+                     child: Row(
+                       mainAxisSize: MainAxisSize.min,
+                       children: [
+                         const Text("1 cm = ", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                         const Text("🐞", style: TextStyle(fontSize: 28)),
+                       ],
+                     ),
+                   ),
+                   const SizedBox(height: 10), // Reduced gap
+                   _buildInteractiveTapeArea(unitSymbol),
+                ],
+                
+                const SizedBox(height: 20),
+                
+                // Interactive Button - Only enable if practice is done (or if no practice needed)
+                if (!showTapeMeasure || _lessonStep == 2)
+                ElevatedButton.icon(
+                  onPressed: () {
+                     // Mark Learn as done
+                     setState(() {
+                       _learnCompleted = true;
+                       _currentMode = level.gameMode; // Unlock and go to game
+                     });
+                     _playCorrectSound();
+                     _confettiController.play();
+                  },
+                  icon: const Icon(Icons.play_circle_fill, size: 30),
+                  label: Text(
+                    localizations.isEnglish ? "Got it! Let's play!" : "¡Entendido! ¡A jugar!",
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFFD700), // Gold
+                    foregroundColor: Colors.black,
+                    padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+                    elevation: 8,
+                  ),
+                ).animate(onPlay: (c) => c.repeat(reverse: true))
+                 .shimmer(duration: 2.seconds, color: Colors.white)
+                 .scaleXY(end: 1.05, duration: 1.seconds),
+             ],
+          ),
+        ),
+      );
+  }
+
+  // --- SLICING GAME (Level 2) ---
+  Widget _buildSlicingGame(AppLocalizations localizations) {
+    if (_spawnTimer != null && _spawnTimer!.isActive) _spawnTimer!.cancel(); // Ensure no bug timers
+
+    // Targets for slicing (in inches)
+    final List<double> targets = [2.0, 4.0, 1.0, 3.0, 5.0];
+    final double currentTarget = targets[_caughtCount % targets.length]; // Reuse _caughtCount as slice count
+    _scheduleSliceTargetAnnouncement(currentTarget, localizations);
+    final double progress = (_caughtCount / 5).clamp(0.0, 1.0);
+    final int selectedInches = _selectedInches.clamp(1, 5);
+
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      child: Column(
+        children: [
+        // Title / Score
+        Container(
+           margin: const EdgeInsets.only(top: 20, bottom: 20),
+           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+           decoration: BoxDecoration(
+             color: Colors.white,
+             borderRadius: BorderRadius.circular(20),
+             boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
+           ),
+           child: Column(
+             children: [
+               Text(
+                 localizations.isEnglish ? "Pizza Slicing Challenge" : "Desafío de Pizza",
+                 style: GoogleFonts.fredoka(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.orange),
+               ),
+               const SizedBox(height: 8),
+               Text(
+                 localizations.isEnglish ? "Slices: $_caughtCount/5" : "Cortes: $_caughtCount/5",
+                 style: GoogleFonts.comicNeue(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
+               ),
+               const SizedBox(height: 8),
+               ClipRRect(
+                 borderRadius: BorderRadius.circular(10),
+                 child: LinearProgressIndicator(
+                   value: progress,
+                   minHeight: 10,
+                   backgroundColor: Colors.orange.shade100,
+                   valueColor: AlwaysStoppedAnimation<Color>(Colors.orange),
+                 ),
+               ),
+             ],
+           ),
+        ),
+
+        // Target Hint (Where to cut)
+        Container(
+          margin: const EdgeInsets.only(bottom: 20),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          decoration: BoxDecoration(color: Colors.white.withOpacity(0.9), borderRadius: BorderRadius.circular(10)),
+          child: Text(
+             localizations.isEnglish
+                 ? "Cut at ${currentTarget.toInt()} inches!"
+                 : "¡Corta a ${currentTarget.toInt()} pulgadas!",
+             style: GoogleFonts.comicNeue(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.red),
+          ),
+        ),
+        Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                       decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.95),
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 4)],
+          ),
+                     child: Row(
+            mainAxisSize: MainAxisSize.min,
+                            children: [
+              const Text("👨‍🍳", style: TextStyle(fontSize: 18)),
+              const SizedBox(width: 8),
+              Text(
+                localizations.isEnglish
+                    ? "Order: ${currentTarget.toInt()} inches"
+                    : "Pedido: ${currentTarget.toInt()} pulgadas",
+                style: GoogleFonts.fredoka(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.black87),
+              ),
+            ],
+          ),
+        ),
+        Text(
+          localizations.isEnglish
+              ? "Drag the knife to the inch mark, then slice."
+              : "Arrastra el cuchillo a la pulgada y corta.",
+          style: GoogleFonts.comicNeue(fontSize: 16, color: Colors.white),
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final double trackWidth = constraints.maxWidth * 0.8;
+            final double trackLeft = (constraints.maxWidth - trackWidth) / 2;
+            final double handleX = trackLeft + (trackWidth * ((selectedInches - 1) / 4));
+            return SizedBox(
+              height: 70,
+              child: Stack(
+                children: [
+                  Positioned(
+                    left: trackLeft,
+                    top: 30,
+                    child: Container(
+                      width: trackWidth,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  ...List.generate(5, (i) {
+                    final double x = trackLeft + (trackWidth * (i / 4));
+                    return Positioned(
+                      left: x - 1,
+                      top: 18,
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 2,
+                            height: 14,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '${i + 1}"',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                  Positioned(
+                    left: handleX - 14,
+                    top: 14,
+                    child: GestureDetector(
+                      onPanUpdate: (details) {
+                        _sliceDragAccumulator += details.delta.dx;
+                        const double stepThreshold = 32.0;
+                        if (_sliceDragAccumulator.abs() < stepThreshold) return;
+                        final int direction = _sliceDragAccumulator > 0 ? 1 : -1;
+                        _sliceDragAccumulator = 0.0;
+                        final int nextValue = (_selectedInches + direction).clamp(1, 5);
+                        if (nextValue != _selectedInches) {
+                          setState(() {
+                            _selectedInches = nextValue;
+                          });
+                        }
+                      },
+                      onPanEnd: (_) {
+                        _sliceDragAccumulator = 0.0;
+                      },
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: Colors.orange,
+                          shape: BoxShape.circle,
+                          boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                        ),
+                        child: const Icon(Icons.drag_indicator, color: Colors.white, size: 18),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        ElevatedButton.icon(
+          onPressed: () => _onSliceAttempt(currentTarget, localizations),
+          icon: const Icon(Icons.content_cut),
+          label: Text(
+            localizations.isEnglish ? 'Slice!' : '¡Corta!',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.orange,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (_sliceFeedback.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              color: _sliceFeedbackColor,
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 4)],
+            ),
+            child: Text(
+              _sliceFeedback,
+              style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black87),
             ),
           ),
-        ],
+
+        // THE GAME AREA
+        SizedBox(
+          height: 360,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+               final double maxWidth = constraints.maxWidth;
+               final double pizzaSize = math.min(maxWidth * 0.7, 260);
+               final double pizzaLeft = (maxWidth - pizzaSize) / 2;
+               final double pizzaTop = 20;
+               final double cutX = pizzaLeft + (pizzaSize * (selectedInches / 5.0));
+               
+               return Stack(
+                        children: [
+                   // Pizza pan
+                          Positioned(
+                     left: pizzaLeft,
+                     top: pizzaTop + 8,
+                             child: Container(
+                       width: pizzaSize,
+                       height: pizzaSize,
+                               decoration: BoxDecoration(
+                         color: const Color(0xFF8B5E3C),
+                         shape: BoxShape.circle,
+                         boxShadow: [BoxShadow(color: Colors.black38, blurRadius: 10, offset: Offset(0, 5))],
+                               ),
+                             ),
+                          ),
+                   // Pizza crust
+                   Positioned(
+                     left: pizzaLeft + 12,
+                     top: pizzaTop + 20,
+                             child: Container(
+                       width: pizzaSize - 24,
+                       height: pizzaSize - 24,
+                               decoration: BoxDecoration(
+                         gradient: const LinearGradient(
+                           colors: [Color(0xFFFFC28A), Color(0xFFF4A460)],
+                           begin: Alignment.topLeft,
+                           end: Alignment.bottomRight,
+                         ),
+                         shape: BoxShape.circle,
+                         border: Border.all(color: const Color(0xFFD87C3A), width: 4),
+                               ),
+                             ),
+                          ),
+                   // Toppings
+                   _buildPizzaTopping(left: pizzaLeft + pizzaSize * 0.25, top: pizzaTop + pizzaSize * 0.30, size: 18, color: const Color(0xFFB71C1C)),
+                   _buildPizzaTopping(left: pizzaLeft + pizzaSize * 0.55, top: pizzaTop + pizzaSize * 0.25, size: 16, color: const Color(0xFFB71C1C)),
+                   _buildPizzaTopping(left: pizzaLeft + pizzaSize * 0.35, top: pizzaTop + pizzaSize * 0.55, size: 20, color: const Color(0xFFB71C1C)),
+                   _buildPizzaTopping(left: pizzaLeft + pizzaSize * 0.65, top: pizzaTop + pizzaSize * 0.60, size: 16, color: const Color(0xFFB71C1C)),
+                   _buildPizzaTopping(left: pizzaLeft + pizzaSize * 0.50, top: pizzaTop + pizzaSize * 0.45, size: 14, color: const Color(0xFF2E7D32)),
+
+                   // Selected cut line
+                   Positioned(
+                     left: cutX - 2,
+                     top: pizzaTop + 10,
+                     child: Container(
+                       width: 4,
+                       height: pizzaSize - 20,
+                       decoration: BoxDecoration(
+                         color: Colors.redAccent,
+                         borderRadius: BorderRadius.circular(2),
+                       ),
+                     ),
+                   ),
+                   // Cutter
+                   AnimatedBuilder(
+                     animation: _knifeController,
+                     builder: (ctx, child) {
+                       final double drop = 20 * _knifeController.value;
+                        return Positioned(
+                         left: cutX - 18,
+                         top: pizzaTop - 10 + drop,
+                         child: SizedBox(
+                           width: 36,
+                           height: 120,
+                           child: CustomPaint(painter: _KnifePainter()),
+                         ),
+                        );
+                     },
+                   ),
+                   // Target label
+                   Positioned(
+                     left: pizzaLeft + (pizzaSize * (currentTarget / 5.0)) - 18,
+                     top: pizzaTop - 20,
+                     child: Container(
+                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                       decoration: BoxDecoration(
+                         color: Colors.redAccent,
+                         borderRadius: BorderRadius.circular(10),
+                       ),
+                       child: Text(
+                         "${currentTarget.toInt()}\"",
+                         style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                        ),
+                      ),
+                   ),
+                 ],
+               );
+             },
+           ),
+        ),
+      ],
       ),
     );
   }
@@ -904,25 +2069,36 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     // Validate units before building
     _validatePracticeUnits();
     
-    final units = MeasurementData.getAllUnits();
+    final allUnits = MeasurementData.getAllUnits();
     
-    // Get valid symbols - ensure current values are valid
-    final allSymbols = units.map((u) => u.symbol).toList();
+    // Filter units based on the current Level's allowed symbols (if applicable)
+    List<MeasurementUnit> allowedUnits = allUnits;
+    if (widget.levelId != null) {
+      final level = LevelData.getLevel(widget.levelId!);
+      allowedUnits = allUnits.where((u) => level.allowedUnitSymbols.contains(u.symbol)).toList();
+      
+      // Safety check: if configuration is wrong, fallback to all units
+      if (allowedUnits.isEmpty) allowedUnits = allUnits;
+    }
+
+    final allowedSymbols = allowedUnits.map((u) => u.symbol).toList();
+
+    // Ensure current selections are valid
+    if (!allowedSymbols.contains(_practiceFromUnit)) {
+       _practiceFromUnit = allowedSymbols.first;
+    }
+    if (!allowedSymbols.contains(_practiceToUnit)) {
+       // Try to find a different unit if possible
+       _practiceToUnit = allowedSymbols.length > 1 ? allowedSymbols[1] : allowedSymbols.first;
+    }
+
+    // Use current selections as valid units since we already validated/corrected them at the start of the method
     var validFromUnit = _practiceFromUnit;
     var validToUnit = _practiceToUnit;
-    
-    if (!allSymbols.contains(validFromUnit)) {
-      validFromUnit = 'cm';
-      _practiceFromUnit = 'cm';
-    }
-    if (!allSymbols.contains(validToUnit) || validToUnit == validFromUnit) {
-      validToUnit = validFromUnit == 'cm' ? 'm' : 'cm';
-      _practiceToUnit = validToUnit;
-    }
-    
-    // Create dropdown items with guaranteed unique values
-    final fromUnitItems = allSymbols.map((symbol) {
-      final unit = units.firstWhere((u) => u.symbol == symbol);
+
+    // Create dropdown items
+    final fromUnitItems = allowedSymbols.map((symbol) {
+      final unit = allUnits.firstWhere((u) => u.symbol == symbol);
       return DropdownMenuItem<String>(
         key: ValueKey('from_$symbol'),
         value: symbol,
@@ -933,8 +2109,8 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       );
     }).toList();
     
-    final toUnitItems = allSymbols.where((s) => s != validFromUnit).map((symbol) {
-      final unit = units.firstWhere((u) => u.symbol == symbol);
+    final toUnitItems = allowedSymbols.where((s) => s != _practiceFromUnit).map((symbol) {
+      final unit = allUnits.firstWhere((u) => u.symbol == symbol);
       return DropdownMenuItem<String>(
         key: ValueKey('to_$symbol'),
         value: symbol,
@@ -1027,7 +2203,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                             underline: const SizedBox(),
                             items: fromUnitItems,
                             onChanged: (value) {
-                              if (value != null && value != _practiceFromUnit && allSymbols.contains(value) && value != _practiceToUnit) {
+                              if (value != null && value != _practiceFromUnit && allowedSymbols.contains(value) && value != _practiceToUnit) {
                                 setState(() {
                                   _practiceFromUnit = value;
                                   _updatePracticeConversion();
@@ -1419,7 +2595,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildQuizMode(AppLocalizations localizations) {
+  Widget _buildMatchingGame(AppLocalizations localizations) {
     // Generate new game if needed - do it immediately and trigger rebuild
     if (_objects.isEmpty && _cards.isEmpty) {
       // Generate immediately
@@ -1448,172 +2624,65 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       child: Stack(
         children: [
           // Main content
-          SingleChildScrollView(
-            child: Column(
-              children: [
-                // Game title
-                Text(
-                  localizations.isEnglish ? 'Drag & Match!' : '¡Arrastra y Empareja!',
+          Column(
+            children: [
+              // Simplified header for kids
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text(
+                  localizations.isEnglish ? 'Match the Objects!' : '¡Empareja los Objetos!',
                   style: GoogleFonts.fredoka(
                     color: Colors.white,
-                    fontSize: 32,
+                    fontSize: 28,
                     fontWeight: FontWeight.bold,
-                    shadows: [
-                      Shadow(
-                        color: Colors.black.withOpacity(0.5),
-                        blurRadius: 8,
-                      ),
-                    ],
+                    shadows: [Shadow(color: Colors.black.withOpacity(0.5), blurRadius: 4)],
                   ),
                 ),
-                const SizedBox(height: 5),
-                Text(
-                  localizations.isEnglish 
-                    ? 'Drag measurement cards to match the objects!'
-                    : '¡Arrastra las tarjetas para emparejar los objetos!',
-                  style: GoogleFonts.fredoka(
-                    color: Colors.white.withOpacity(0.9),
-                    fontSize: 16,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 15),
+              ),
                 
-                // Score and progress
-                Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 20),
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(15),
-                    border: Border.all(color: Colors.white.withOpacity(0.3), width: 2),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      Text(
-                        '⭐ ${localizations.isEnglish ? "Score" : "Puntos"}: $_score',
-                        style: GoogleFonts.fredoka(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Text(
-                        '✓ $_matchesFound / $_totalMatches',
-                        style: GoogleFonts.fredoka(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 15),
-                
-                // Objects and cards area
-                SizedBox(
-                  height: MediaQuery.of(context).size.height * 0.6,
-                  child: _objects.isEmpty || _cards.isEmpty
-                    ? Center(
-                        child: CircularProgressIndicator(
-                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                        ),
-                      )
-                    : SingleChildScrollView(
+              // Score row
+              _buildGameHeader(localizations),
+              const SizedBox(height: 10),
+              
+              // Objects and cards area
+              Expanded(
+                child: _objects.isEmpty ?? true
+                    ? const Center(child: CircularProgressIndicator(color: Colors.white))
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
                         child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // Left side: Objects
+                            // Left side: Objects (Targets)
                             Expanded(
                               flex: 1,
-                              child: Container(
-                                margin: const EdgeInsets.all(10),
-                                padding: const EdgeInsets.all(15),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.15),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white.withOpacity(0.3), width: 2),
-                                ),
-                                child: Column(
-                                  children: [
-                                    Text(
-                                      localizations.isEnglish ? 'Objects' : 'Objetos',
-                                      style: GoogleFonts.fredoka(
-                                        color: Colors.white,
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    SizedBox(
-                                      height: MediaQuery.of(context).size.height * 0.5,
-                                      child: SingleChildScrollView(
-                                        child: Column(
-                                          children: _objects.map((obj) => _buildObject(obj, localizations)).toList(),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                              child: ListView(
+                                children: _objects.map((obj) => _buildObject(obj, localizations)).toList(),
                               ),
                             ),
-                            
+                            const SizedBox(width: 15),
                             // Right side: Draggable cards
                             Expanded(
                               flex: 1,
-                              child: Container(
-                                margin: const EdgeInsets.all(10),
-                                padding: const EdgeInsets.all(15),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withOpacity(0.15),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: Colors.white.withOpacity(0.3), width: 2),
+                              child: GridView.builder(
+                                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 2, // 2 columns instead of 3 for larger cards
+                                  crossAxisSpacing: 12,
+                                  mainAxisSpacing: 12,
+                                  childAspectRatio: 0.85,
                                 ),
-                                child: Column(
-                                  children: [
-                                    Text(
-                                      localizations.isEnglish ? 'Drag Cards Here' : 'Arrastra Tarjetas',
-                                      style: GoogleFonts.fredoka(
-                                        color: Colors.white,
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    SizedBox(
-                                      height: MediaQuery.of(context).size.height * 0.5,
-                                      child: SingleChildScrollView(
-                                        child: GridView.builder(
-                                          shrinkWrap: true,
-                                          physics: const NeverScrollableScrollPhysics(),
-                                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                                            crossAxisCount: 2,
-                                            crossAxisSpacing: 10,
-                                            mainAxisSpacing: 10,
-                                            childAspectRatio: 0.9,
-                                          ),
-                                          itemCount: _cards.length,
-                                          itemBuilder: (context, index) {
-                                            if (_cards[index].isMatched) {
-                                              return const SizedBox.shrink();
-                                            }
-                                            return _buildDraggableCard(_cards[index], localizations);
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                itemCount: _cards.length,
+                                itemBuilder: (context, index) {
+                                  if (_cards[index].isMatched) return const SizedBox.shrink();
+                                  return _buildDraggableCard(_cards[index], localizations);
+                                },
                               ),
                             ),
                           ],
                         ),
                       ),
-                ),
-              ],
-            ),
+              ),
+              const SizedBox(height: 20),
+            ],
           ),
           
           // Game complete overlay
@@ -1646,10 +2715,25 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                         fontWeight: FontWeight.bold,
                       ),
                     ),
+                    if (_currentRound >= _totalRounds)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          localizations.isEnglish 
+                            ? '🎉 Level $_level Complete! 🎉'
+                            : '🎉 ¡Nivel $_level Completado! 🎉',
+                          style: GoogleFonts.fredoka(
+                            color: Colors.green,
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 30),
                     ElevatedButton(
                       onPressed: () {
                         setState(() {
+                          // Generate new round for current level
                           _generateNewRound();
                         });
                       },
@@ -1658,7 +2742,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                         padding: EdgeInsets.symmetric(horizontal: 30, vertical: 15),
                       ),
                       child: Text(
-                        localizations.isEnglish ? 'Play Again' : 'Jugar de Nuevo',
+                        _currentRound >= _totalRounds
+                          ? (localizations.isEnglish ? 'Next Level' : 'Siguiente Nivel')
+                          : (localizations.isEnglish ? 'Next Round' : 'Siguiente Ronda'),
                         style: GoogleFonts.fredoka(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
@@ -1724,10 +2810,8 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
           ),
           child: Row(
       children: [
-              Text(
-                object.emoji,
-                style: const TextStyle(fontSize: 50),
-              ),
+              // Try to show image, fallback to emoji if image doesn't exist
+              _buildObjectImage(object),
               const SizedBox(width: 15),
               Expanded(
                 child: Column(
@@ -1761,6 +2845,35 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       },
     );
   }
+
+  Widget _buildObjectImage(MeasurementObject object) {
+    final imagePath = _getImagePath(object.name);
+    
+    // Try to load image, fallback to emoji if image doesn't exist
+    if (imagePath.isNotEmpty) {
+      return SizedBox(
+        width: 60,
+        height: 60,
+        child: Image.asset(
+          imagePath,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) {
+            // Fallback to emoji if image fails to load
+            return Text(
+              object.emoji,
+              style: const TextStyle(fontSize: 50),
+            );
+          },
+        ),
+      );
+    } else {
+      // No image path, use emoji
+      return Text(
+        object.emoji,
+        style: const TextStyle(fontSize: 50),
+      );
+    }
+  }
   
   Widget _buildDraggableCard(MeasurementCard card, AppLocalizations localizations) {
     return Draggable<MeasurementCard>(
@@ -1770,8 +2883,8 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
         child: Transform.scale(
           scale: 1.1,
           child: Container(
-            width: 120,
-            height: 140,
+            width: 90,
+            height: 100,
       decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
@@ -1794,14 +2907,14 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                 children: [
                   Text(
                     card.unit.emoji,
-                    style: const TextStyle(fontSize: 40),
+                    style: const TextStyle(fontSize: 28),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 4),
                   Text(
                     '${card.value.toStringAsFixed(card.value == card.value.roundToDouble() ? 0 : 1)} ${card.unit.symbol}',
                     style: GoogleFonts.comicNeue(
                       color: Colors.white,
-                      fontSize: 17,
+                      fontSize: 12,
                       fontWeight: FontWeight.bold,
                     ),
                     textAlign: TextAlign.center,
@@ -1813,16 +2926,20 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
         ),
       ),
       childWhenDragging: Container(
+        width: 90,
+        height: 100,
         decoration: BoxDecoration(
           color: Colors.grey.shade400,
           borderRadius: BorderRadius.circular(15),
           border: Border.all(color: Colors.grey, width: 2),
         ),
         child: Center(
-          child: Icon(Icons.drag_handle, size: 40, color: Colors.grey.shade700),
+          child: Icon(Icons.drag_handle, size: 30, color: Colors.grey.shade700),
         ),
       ),
         child: Container(
+          width: 90,
+          height: 100,
           decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
@@ -1845,16 +2962,16 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
             children: [
               Text(
                 card.unit.emoji,
-                style: const TextStyle(fontSize: 35),
+                style: const TextStyle(fontSize: 24),
               ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Text(
                   '${card.value.toStringAsFixed(card.value == card.value.roundToDouble() ? 0 : 1)} ${card.unit.symbol}',
                   style: GoogleFonts.fredoka(
                     color: Colors.white,
-                    fontSize: 14,
+                    fontSize: 11,
                     fontWeight: FontWeight.bold,
                   ),
                   textAlign: TextAlign.center,
@@ -1870,102 +2987,86 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   }
 
     
+
   Widget _buildGameHeader(AppLocalizations localizations) {
-    return Container(
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Colors.white.withOpacity(0.3),
-            Colors.white.withOpacity(0.15),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withOpacity(0.4), width: 2),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.2),
-            blurRadius: 10,
-            spreadRadius: 2,
-          ),
+    Level? levelData;
+    if (widget.levelId != null) {
+      levelData = LevelData.getLevel(widget.levelId!);
+    }
+
+    return Column(
+      children: [
+        if (levelData != null) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.2),
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(color: Colors.white.withOpacity(0.5)),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  localizations.isEnglish ? levelData.worldTitleEn : levelData.worldTitleEs,
+                  style: GoogleFonts.fredoka(
+                    color: Colors.amberAccent,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    shadows: [Shadow(color: Colors.black26, offset: Offset(1,1), blurRadius: 2)],
+                  ),
+                ),
+                Text(
+                  localizations.isEnglish ? levelData.titleEn : levelData.titleEs,
+                  style: GoogleFonts.comicNeue(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+          ).animate().fadeIn().scale(),
+          const SizedBox(height: 15),
         ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-        Column(
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-              Shimmer.fromColors(
-                baseColor: Colors.yellow,
-                highlightColor: Colors.white,
-                child: const Text(
-                  '⭐',
-                  style: TextStyle(fontSize: 35),
-                ),
-              ),
-            Text(
-                '$_score',
-                style: GoogleFonts.fredoka(
-                  color: Colors.white,
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  shadows: [
-                    Shadow(
-                      color: Colors.black.withOpacity(0.5),
-                      blurRadius: 4,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          Column(
-            children: [
-              const Text(
-                '🎯',
-                style: TextStyle(fontSize: 35),
-              ),
-              Text(
-                '${localizations.isEnglish ? "Level" : "Nivel"} $_level',
-                style: GoogleFonts.fredoka(
-                color: Colors.white,
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                  shadows: [
-                    Shadow(
-                      color: Colors.black.withOpacity(0.5),
-                      blurRadius: 4,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          Column(
-            children: [
-              const Text(
-                '🏆',
-                style: TextStyle(fontSize: 35),
-            ),
-            Text(
-                '${_currentRound + 1}/$_totalRounds',
-                style: GoogleFonts.fredoka(
-                color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  shadows: [
-                    Shadow(
-                      color: Colors.black.withOpacity(0.5),
-                      blurRadius: 4,
-                    ),
-                  ],
-              ),
-            ),
+            _buildHeaderBadge('⭐', '$_score', Colors.orange),
+            _buildHeaderBadge('🎯', '${localizations.isEnglish ? "Lvl" : "Nvl"} $_level', Colors.blue),
+            _buildHeaderBadge('🏆', '${_currentRound + 1}/$_totalRounds', Colors.purple),
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildHeaderBadge(String emoji, String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.2), offset: const Offset(0, 4), blurRadius: 4),
+          BoxShadow(color: Colors.white.withOpacity(0.3), offset: const Offset(0, -2), blurRadius: 0), // highlight
+        ],
       ),
-    ).animate().fadeIn(duration: 500.ms).scale();
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(emoji, style: const TextStyle(fontSize: 24)),
+          const SizedBox(width: 8),
+          Text(
+            text,
+            style: GoogleFonts.fredoka(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    ).animate().scale(duration: 300.ms, curve: Curves.easeOutBack);
   }
 
   Widget _buildGate(AppLocalizations localizations) {
@@ -2245,8 +3346,9 @@ class _ExpandableUnitCardState extends State<_ExpandableUnitCard> {
                 Text(
                   '1 ${widget.unit.symbol} = ',
                   style: GoogleFonts.comicNeue(
-                    color: Colors.white.withOpacity(0.95),
+                    color: Colors.white.withOpacity(0.9),
                     fontSize: 15,
+                    height: 1.4,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -2588,3 +3690,121 @@ class _GameBackgroundPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
+class ActiveBug {
+  final String id;
+  final double x;
+  final double y;
+  final String type; // 'target' or 'distractor'
+  final String icon;
+  
+  ActiveBug({
+    required this.id,
+    required this.x,
+    required this.y,
+    required this.type,
+    required this.icon,
+  });
+}
+
+// Helper Painter for dashed line
+class DashedLinePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.black54
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+      
+    final double dashWidth = 5;
+    final double dashSpace = 5;
+    double startX = 0;
+    
+    while (startX < size.width) {
+      canvas.drawLine(Offset(startX, size.height/2), Offset(startX + dashWidth, size.height/2), paint);
+      startX += dashWidth + dashSpace;
+    }
+  }
+
+  @override
+  bool shouldRepaint(CustomPainter oldDelegate) => false;
+}
+
+// Custom Shape for Knife Slider
+class _KnifeThumbShape extends SliderComponentShape {
+  @override
+  Size getPreferredSize(bool isEnabled, bool isDiscrete) {
+    return const Size(40, 100);
+  }
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset center, {
+    required Animation<double> activationAnimation,
+    required Animation<double> enableAnimation,
+    required bool isDiscrete,
+    required TextPainter labelPainter,
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required TextDirection textDirection,
+    required double value,
+    required double textScaleFactor,
+    required Size sizeWithOverflow,
+  }) {
+    final Canvas canvas = context.canvas;
+    
+    // Draw Knife Handle
+    final handlePaint = Paint()..color = Colors.black;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromCenter(center: center.translate(0, -40), width: 20, height: 50), const Radius.circular(5)), 
+      handlePaint
+    );
+    
+    // Draw Blade
+    final bladePaint = Paint()..color = Colors.grey.shade400;
+    final path = Path();
+    path.moveTo(center.dx - 5, center.dy - 20); // Top left of blade
+    path.lineTo(center.dx + 5, center.dy - 20); // Top right
+    path.lineTo(center.dx + 5, center.dy + 40); // Bottom right
+    path.lineTo(center.dx, center.dy + 50);     // Tip
+    path.lineTo(center.dx - 5, center.dy + 40); // Bottom left
+    path.close();
+    canvas.drawPath(path, bladePaint);
+    
+    // Shine on blade
+    canvas.drawLine(Offset(center.dx+2, center.dy-10), Offset(center.dx+2, center.dy+30), Paint()..color=Colors.white.withOpacity(0.5)..strokeWidth=1);
+  }
+}
+
+// Custom Painter for Knife Animation (used in the game screen, separate from slider)
+class _KnifePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Draw Knife Handle
+    final handlePaint = Paint()..color = Colors.black;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromCenter(center: Offset(size.width/2, 20), width: 25, height: 60), const Radius.circular(8)), 
+      handlePaint
+    );
+    // Draw Blade
+    final bladePaint = Paint()..color = Colors.grey.shade300..style = PaintingStyle.fill;
+    final bladeOutline = Paint()..color = Colors.grey.shade600..style = PaintingStyle.stroke..strokeWidth = 2;
+    
+    final path = Path();
+    path.moveTo(size.width/2 - 10, 50); // Top Left
+    path.lineTo(size.width/2 + 10, 50); // Top Right
+    path.lineTo(size.width/2 + 10, size.height - 10); // Bottom Right
+    path.quadraticBezierTo(size.width/2, size.height + 10, size.width/2 - 10, size.height - 10); // Rounded Tip
+    path.close();
+    
+    canvas.drawPath(path, bladePaint);
+    canvas.drawPath(path, bladeOutline);
+    
+    // Shine
+    final shinePaint = Paint()..color = Colors.white.withOpacity(0.6)..strokeWidth = 2;
+    canvas.drawLine(Offset(size.width/2 + 5, 60), Offset(size.width/2 + 5, size.height - 20), shinePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}

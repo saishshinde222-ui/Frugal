@@ -7,6 +7,7 @@ import '../utils/app_localizations.dart';
 import '../utils/measurement_data.dart';
 import 'game_screen.dart';
 import 'settings_screen.dart';
+import 'pathway_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Function(Locale)? onLanguageChanged;
@@ -126,53 +127,17 @@ class _HomeScreenState extends State<HomeScreen> {
                   
                   const SizedBox(height: 60),
                 
-                // Mode Selection Cards
-                Text(
-                  localizations.isEnglish ? 'Choose Your Learning Mode:' : 'Elige Tu Modo de Aprendizaje:',
-                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    fontSize: 24,
-                    color: Colors.white.withOpacity(0.9),
-                  ),
-                ).animate().fadeIn(delay: 500.ms, duration: 800.ms),
-                
-                const SizedBox(height: 30),
-                
-                // Learn Mode
+                // Main "Start Adventure" Card
                 _buildModeCard(
                   context,
-                  '📚 ${localizations.isEnglish ? "Learn" : "Aprender"}',
-                  localizations.isEnglish 
-                    ? 'Explore measurement systems and learn about units!'
-                    : '¡Explora sistemas de medidas y aprende sobre unidades!',
-                  Color(0xFF8B5CF6),
-                  () => _navigateToGame(context, 'learn'),
-                ).animate().scale(delay: 700.ms, duration: 600.ms),
-                
-                const SizedBox(height: 15),
-                
-                // Practice Mode
-                _buildModeCard(
-                  context,
-                  '🛠️ ${localizations.isEnglish ? "Practice" : "Practicar"}',
+                  localizations.isEnglish ? '🚀 Start Adventure' : '🚀 Comenzar Aventura',
                   localizations.isEnglish
-                    ? 'Practice conversions with interactive tools!'
-                    : '¡Practica conversiones con herramientas interactivas!',
-                  Color(0xFFA78BFA),
-                  () => _navigateToGame(context, 'practice'),
-                ).animate().scale(delay: 800.ms, duration: 600.ms),
-                
-                const SizedBox(height: 15),
-                
-                // Game Mode
-                _buildModeCard(
-                  context,
-                  '🎮 ${localizations.isEnglish ? "Game" : "Juego"}',
-                  localizations.isEnglish
-                    ? 'Play fun matching games with measurements!'
-                    : '¡Juega divertidos juegos de emparejamiento con medidas!',
-                  Color(0xFFC4B5FD),
-                  () => _navigateToGame(context, 'quiz'),
-                ).animate().scale(delay: 900.ms, duration: 600.ms),
+                    ? 'Begin your journey through the Bug Garden, Magic Forest, and Space!'
+                    : '¡Comienza tu viaje por el Jardín de Bichos, el Bosque Mágico y el Espacio!',
+                  const Color(0xFFFF9800), // Orange for excitement
+                  () => _navigateToPathway(context),
+                ).animate().scale(delay: 500.ms, duration: 600.ms)
+                 .shimmer(delay: 1000.ms, duration: 1500.ms), // Add shimmer to call attention
                 
                 const SizedBox(height: 30),
                 
@@ -366,7 +331,21 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => GameScreen(initialMode: mode),
+        builder: (context) => GameScreen(
+          initialMode: mode,
+          onLanguageChanged: widget.onLanguageChanged,
+        ),
+      ),
+    );
+  }
+
+  void _navigateToPathway(BuildContext context) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PathwayScreen(
+          onLanguageChanged: widget.onLanguageChanged,
+        ),
       ),
     );
   }
@@ -374,7 +353,9 @@ class _HomeScreenState extends State<HomeScreen> {
   void _navigateToSettings(BuildContext context) {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => const SettingsScreen()),
+      MaterialPageRoute(
+        builder: (context) => SettingsScreen(onLanguageChanged: widget.onLanguageChanged),
+      ),
     );
   }
 }

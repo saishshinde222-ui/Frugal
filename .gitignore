@@ -44,6 +44,7 @@ app.*.map.json
 
 # Flutter SDK (if present in project)
 /flutter/
+/flutter_3.24.5/
 
 # Additional Flutter ignores
 *.zip
