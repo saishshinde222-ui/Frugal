@@ -5,6 +5,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../utils/app_localizations.dart';
 import '../utils/measurement_data.dart';
+import '../utils/level_data.dart';
+import '../utils/game_enums.dart';
 import 'game_screen.dart';
 import 'settings_screen.dart';
 import 'pathway_screen.dart';
@@ -21,6 +23,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _soundEnabled = true;
+  MeasurementSystem _selectedSystem = MeasurementSystem.metric; // Default
+
   
   String get _currentLanguage => Localizations.localeOf(context).languageCode;
 
@@ -73,10 +77,26 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Language Toggle
+                  // Top Bar: Language & System Toggles
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
+                       // System Toggle
+                       Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.2),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          children: [
+                            _buildSystemButton(MeasurementSystem.metric, '📏 Metric'),
+                            _buildSystemButton(MeasurementSystem.imperial, '🦶 Imperial'),
+                          ],
+                        ),
+                      ),
+                      
+                      // Language Toggle
                       Container(
                         decoration: BoxDecoration(
                           color: Colors.white.withOpacity(0.2),
@@ -127,17 +147,55 @@ class _HomeScreenState extends State<HomeScreen> {
                   
                   const SizedBox(height: 60),
                 
-                // Main "Start Adventure" Card
+                // Age Selection Section
+                Text(
+                  localizations.isEnglish ? 'Select Your Level' : 'Selecciona tu Nivel',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.fredoka(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ).animate().fadeIn(delay: 500.ms),
+
+                const SizedBox(height: 20),
+
+                // 🧸 Ages 3-5
                 _buildModeCard(
                   context,
-                  localizations.isEnglish ? '🚀 Start Adventure' : '🚀 Comenzar Aventura',
+                  '🧸 Ages 3-5',
                   localizations.isEnglish
-                    ? 'Begin your journey through the Bug Garden, Magic Forest, and Space!'
-                    : '¡Comienza tu viaje por el Jardín de Bichos, el Bosque Mágico y el Espacio!',
-                  const Color(0xFFFF9800), // Orange for excitement
-                  () => _navigateToPathway(context),
-                ).animate().scale(delay: 500.ms, duration: 600.ms)
-                 .shimmer(delay: 1000.ms, duration: 1500.ms), // Add shimmer to call attention
+                    ? 'Early Learners: Big vs Small, Heavy vs Light'
+                    : 'Aprendices Tempranos: Grande vs Pequeño',
+                  const Color(0xFF4CAF50), // Green for gentle start
+                  () => _navigateToPathway(context, AgeGroup.earlyLearners),
+                ).animate().slideX(delay: 600.ms),
+
+                const SizedBox(height: 15),
+
+                // 🎒 Ages 6-8
+                _buildModeCard(
+                  context,
+                  '🎒 Ages 6-8',
+                  localizations.isEnglish
+                    ? 'Foundation: cm, m, kg, liters, clocks'
+                    : 'Fundamentos: cm, m, kg, litros, relojes',
+                  const Color(0xFF2196F3), // Blue for school
+                  () => _navigateToPathway(context, AgeGroup.foundationLearners),
+                ).animate().slideX(delay: 700.ms),
+
+                const SizedBox(height: 15),
+
+                // 🧠 Ages 9-11
+                _buildModeCard(
+                  context,
+                  '🧠 Ages 9-11',
+                  localizations.isEnglish
+                    ? 'Advanced: Area, Perimeter, Speed, Formulas'
+                    : 'Avanzado: Área, Perímetro, Velocidad',
+                  const Color(0xFF9C27B0), // Purple for mastery
+                  () => _navigateToPathway(context, AgeGroup.advancedLearners),
+                ).animate().slideX(delay: 800.ms),
                 
                 const SizedBox(height: 30),
                 
@@ -175,6 +233,32 @@ class _HomeScreenState extends State<HomeScreen> {
           style: TextStyle(
             fontSize: 20,
             color: isSelected ? Colors.blue : Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSystemButton(MeasurementSystem system, String label) {
+    final isSelected = _selectedSystem == system;
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _selectedSystem = system;
+        });
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+            color: isSelected ? const Color(0xFF6B46C1) : Colors.white,
           ),
         ),
       ),
@@ -339,12 +423,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _navigateToPathway(BuildContext context) {
+  void _navigateToPathway(BuildContext context, AgeGroup ageGroup) {
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => PathwayScreen(
           onLanguageChanged: widget.onLanguageChanged,
+          ageGroup: ageGroup,
+          system: _selectedSystem,
         ),
       ),
     );

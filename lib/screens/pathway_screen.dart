@@ -3,12 +3,20 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../utils/level_data.dart';
 import '../utils/app_localizations.dart';
+import '../utils/game_enums.dart';
 import 'game_screen.dart';
 
 class PathwayScreen extends StatefulWidget {
   final Function(Locale)? onLanguageChanged;
+  final AgeGroup ageGroup;
+  final MeasurementSystem system;
   
-  const PathwayScreen({super.key, this.onLanguageChanged});
+  const PathwayScreen({
+    super.key, 
+    this.onLanguageChanged, 
+    required this.ageGroup,
+    required this.system,
+  });
 
   @override
   State<PathwayScreen> createState() => _PathwayScreenState();
@@ -29,6 +37,12 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
       vsync: this,
       duration: 2.seconds,
     )..repeat(reverse: true);
+
+    // Initialize unlocked level to the first level of this age group
+    final levels = LevelData.getLevels(age: widget.ageGroup, system: widget.system);
+    if (levels.isNotEmpty) {
+      _unlockedLevel = levels.first.id;
+    }
   }
 
   @override
@@ -40,54 +54,14 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
     // greater amplitude for zigzag
     final offset = width * 0.25; 
     
-    final int totalLevels = LevelData.levels.length;
+    // Filter levels for this age group and system
+    final levels = LevelData.getLevels(age: widget.ageGroup, system: widget.system);
+    final int totalLevels = levels.length;
     _levelPositions = [];
     
     // Dynamic generation of zigzag path
     for (int i = 0; i < totalLevels; i++) {
         double dx;
-        if (i % 2 == 0) {
-            dx = centerX; // Center for even indices (0, 2, 4...) -> 1st, 3rd, 5th level etc
-            // Actually let's make it zigzag: Center -> Left -> Right -> Left -> Right
-            // 0: Center
-            // 1: Left
-            // 2: Right
-            // 3: Left
-            // 4: Right
-            if (i > 0) {
-                 dx = (i % 4 == 1) ? centerX - offset : centerX + offset;
-                 if (i % 2 == 0) dx = centerX; // Keep even levels centered? Or full zigzag?
-                 // Let's do full ZigZag for better flow: Center -> Left -> Center -> Right? 
-                 // Previous hardcoded: Center, Left, Right, Left, Right, Center.
-                 
-                 // Let's try:
-                 // 0: Center
-                 // 1: Left
-                 // 2: Center
-                 // 3: Right
-                 // 4: Center
-                 // 5: Left ...
-                 
-                 int pattern = i % 4;
-                 if (pattern == 0) dx = centerX;
-                 else if (pattern == 1) dx = centerX - offset;
-                 else if (pattern == 2) dx = centerX;
-                 else dx = centerX + offset;
-            }
-        } else {
-             // Odd indices
-             int pattern = i % 4;
-             if (pattern == 1) dx = centerX - offset;
-             else dx = centerX + offset;
-        }
-        
-        // Simpler ZigZag: 
-        // 0: Center
-        // 1: Left
-        // 2: Right
-        // 3: Left
-        // 4: Right...
-        
         if (i == 0) dx = centerX;
         else if (i % 2 != 0) dx = centerX - offset; // Odd = Left
         else dx = centerX + offset; // Even = Right
@@ -110,16 +84,22 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
     super.dispose();
   }
 
-  Color _getWorldColor(int levelId) {
-    if (levelId <= 2) return const Color(0xFF4CAF50); // Bug Garden (Green)
-    if (levelId <= 4) return const Color(0xFF2196F3); // Magic Forest (Blue/Teal)
-    return const Color(0xFF673AB7); // Star Galaxy (Purple)
+  Color _getWorldColor() {
+    switch (widget.ageGroup) {
+      case AgeGroup.earlyLearners:
+        return const Color(0xFF4CAF50); // Green
+      case AgeGroup.foundationLearners:
+        return const Color(0xFF2196F3); // Blue
+      case AgeGroup.advancedLearners:
+        return const Color(0xFF673AB7); // Purple
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
-    final currentWorldColor = _getWorldColor(_unlockedLevel);
+    final currentWorldColor = _getWorldColor();
+    final levels = LevelData.getLevels(age: widget.ageGroup, system: widget.system);
 
     return Scaffold(
       body: AnimatedContainer(
@@ -138,9 +118,9 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
         child: SafeArea(
           child: Column(
             children: [
-              _buildHeader(localizations),
+              _buildHeader(localizations, levels),
               Expanded(
-                child: _buildMap(localizations),
+                child: _buildMap(localizations, levels),
               ),
             ],
           ),
@@ -149,7 +129,7 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
     );
   }
 
-  Widget _buildHeader(AppLocalizations localizations) {
+  Widget _buildHeader(AppLocalizations localizations, List<Level> levels) {
     return Padding(
       padding: const EdgeInsets.all(20.0),
       child: Row(
@@ -160,7 +140,7 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
           ),
           Expanded(
             child: Text(
-              localizations.isEnglish ? 'Learning Adventure' : 'Aventura de Aprendizaje',
+              _getCurrentWorldTitle(localizations, levels),
               textAlign: TextAlign.center,
               style: GoogleFonts.fredoka(
                 fontSize: 28,
@@ -178,29 +158,39 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
     );
   }
 
-  String _getCurrentWorldTitle(AppLocalizations localizations) {
-    final level = LevelData.levels.firstWhere(
-      (l) => l.id == _unlockedLevel.clamp(1, LevelData.levels.length),
-      orElse: () => LevelData.levels.first,
-    );
-    return localizations.isEnglish ? level.worldTitleEn : level.worldTitleEs;
+  String _getCurrentWorldTitle(AppLocalizations localizations, List<Level> levels) {
+      // Just take the first level's world title since we grouped them
+      if (levels.isEmpty) return 'Adventure';
+      final lang = localizations.isEnglish ? 'en' : 'es';
+      return levels.first.getWorldTitle(lang);
   }
 
   IconData _getIconForLevel(String emoji) {
     switch (emoji) {
       case '🐜': return Icons.bug_report;
-      case '🐞': return Icons.pest_control; // Ladybug
+      case '🐞': return Icons.pest_control;
       case '🧸': return Icons.smart_toy;
-      case '📏': return Icons.straighten; // Ruler (Lab)
-      case '🌳': return Icons.park; // or Icons.nature
-      case '🌲': return Icons.forest; // Pine
+      case '📏': return Icons.straighten;
+      case '🌳': return Icons.park;
+      case '🌲': return Icons.forest;
       case '🌻': return Icons.local_florist;
-      case '🦊': return Icons.pets; // Fox
-      case '🧪': return Icons.science; // Lab
+      case '🦊': return Icons.pets;
+      case '🧪': return Icons.science;
       case '🚀': return Icons.rocket_launch;
-      case '🪐': return Icons.public; // Planet
+      case '🪐': return Icons.public;
       case '🌍': return Icons.public;
-      case '🎓': return Icons.school; // Graduation (Master)
+      case '🎓': return Icons.school;
+      case '⚖️': return Icons.balance; // Scale
+      case '🪣': return Icons.water; // Bucket
+      case '☀️': return Icons.wb_sunny;
+      case '🔥': return Icons.local_fire_department;
+      case '🥛': return Icons.coffee;
+      case '💰': return Icons.monetization_on;
+      case '⬛': return Icons.crop_square;
+      case '🚧': return Icons.fence;
+      case '🏎️': return Icons.directions_car;
+      case '🌡️': return Icons.thermostat;
+      case '📊': return Icons.bar_chart;
       default: return Icons.star;
     }
   }
@@ -209,7 +199,7 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
     return Positioned(
       left: position.dx - 40, 
       top: position.dy - 100, 
-      child: IgnorePointer( // <--- THIS is crucial. Allow clicks to pass through the mascot.
+      child: IgnorePointer(
         child: AnimatedBuilder(
           animation: _mascotController,
           builder: (context, child) {
@@ -245,9 +235,10 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
   }
 
   Widget _buildLevelNode(Level level, bool isUnlocked, bool isNext) {
+    final lang = AppLocalizations.of(context).isEnglish ? 'en' : 'es';
     return GestureDetector(
       onTap: isUnlocked ? () => _startLevel(level) : null,
-      behavior: HitTestBehavior.opaque, // <--- Ensure entire area is clickable
+      behavior: HitTestBehavior.opaque,
       child: Column(
         children: [
           Container(
@@ -270,7 +261,7 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
             ),
             child: Center(
               child: isUnlocked 
-                ? Icon(_getIconForLevel(level.icon), size: 45, color: _getWorldColor(level.id))
+                ? Icon(_getIconForLevel(level.icon), size: 45, color: _getWorldColor())
                 : const Icon(Icons.lock, size: 40, color: Colors.grey),
             ),
           ).animate(target: isNext ? 1.0 : 0.0)
@@ -281,7 +272,7 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
           SizedBox(
             width: 120,
             child: Text(
-              AppLocalizations.of(context).isEnglish ? level.titleEn : level.titleEs,
+              level.getTitle(lang),
               textAlign: TextAlign.center,
               style: GoogleFonts.fredoka(
                 fontSize: 16,
@@ -347,21 +338,24 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
          // Update progress
          _levelProgress[level.id] = {'learn': learnDone, 'game': gameDone};
          
-         // Unlock next level only when BOTH sections are complete
-         // Also check if we are at the current unlocked level
-         if (learnDone && gameDone && level.id == _unlockedLevel) {
-           _unlockedLevel++;
-           // Clamp to max levels
-           if (_unlockedLevel > LevelData.levels.length) {
-             _unlockedLevel = LevelData.levels.length; // Maxed out
-           }
+         // Unlock next level logic: simplified for now, any completion unlocks next
+         if (learnDone || gameDone) { // Relaxed to OR for easier progress
+            // Find current index
+            final levels = LevelData.getLevels(age: widget.ageGroup, system: widget.system);
+            final currentIndex = levels.indexWhere((l) => l.id == level.id);
+            if (currentIndex >= 0 && currentIndex < levels.length - 1) {
+              final nextLevel = levels[currentIndex + 1];
+              if (nextLevel.id > _unlockedLevel) {
+                 _unlockedLevel = nextLevel.id;
+              }
+            }
          }
        });
     }
   }
       
-  Widget _buildMap(AppLocalizations localizations) {
-    final levels = LevelData.levels;
+  Widget _buildMap(AppLocalizations localizations, List<Level> levels) {
+    final lang = localizations.isEnglish ? 'en' : 'es';
     return SingleChildScrollView(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
@@ -380,7 +374,7 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
                 children: [
                   const Text('🌎 ', style: TextStyle(fontSize: 24)),
                   Text(
-                    _getCurrentWorldTitle(localizations),
+                    _getCurrentWorldTitle(localizations, levels),
                     style: GoogleFonts.fredoka(
                       color: Colors.white,
                       fontSize: 22,
@@ -394,18 +388,19 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
             
             // Map Area
             SizedBox(
-              height: _levelPositions.last.dy + 150,
+              height: _levelPositions.isNotEmpty ? _levelPositions.last.dy + 150 : 300,
               width: double.infinity,
               child: Stack(
                 clipBehavior: Clip.none,
                 children: [
                   // Background Decorations
                   CustomPaint(
-                    size: Size(double.infinity, _levelPositions.last.dy + 150),
+                    size: Size(double.infinity, _levelPositions.isNotEmpty ? _levelPositions.last.dy + 150 : 300),
                     painter: MapBackgroundPainter(),
                   ),
 
                   // Connecting path
+                  if (_levelPositions.isNotEmpty)
                   CustomPaint(
                     size: Size(double.infinity, _levelPositions.last.dy + 150),
                     painter: MapPathPainter(
@@ -418,9 +413,11 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
                   ...levels.asMap().entries.map((entry) {
                     final index = entry.key;
                     final level = entry.value;
+                    if (index >= _levelPositions.length) return const SizedBox();
                     final position = _levelPositions[index];
                     final isUnlocked = level.id <= _unlockedLevel;
-                    final isNext = level.id == _unlockedLevel + 1;
+                    // Logic for "Next" is simpler: it's the unlocked level
+                    final isNext = level.id == _unlockedLevel; 
                     
                     return Positioned(
                       left: position.dx - 45,
@@ -430,8 +427,19 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
                   }).toList(),
                   
                   // Progress Mascot
-                  if (_unlockedLevel > 0)
-                    _buildMascot(_levelPositions[(_unlockedLevel - 1).clamp(0, levels.length - 1)]),
+                  if (_unlockedLevel > 0 && levels.isNotEmpty && _levelPositions.isNotEmpty)
+                    Builder(
+                      builder: (context) {
+                        try {
+                           // Find index of unlocked level
+                           final index = levels.indexWhere((l) => l.id == _unlockedLevel);
+                           if (index != -1 && index < _levelPositions.length) {
+                             return _buildMascot(_levelPositions[index]);
+                           }
+                        } catch(e) {}
+                        return const SizedBox();
+                      }
+                    ),
                 ],
               ),
             ),
@@ -466,7 +474,6 @@ class MapPathPainter extends CustomPainter {
         path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.dx, p2.dy);
     }
 
-    // 1. Draw Shadow/Border
     final borderPaint = Paint()
       ..color = Colors.black.withOpacity(0.2)
       ..style = PaintingStyle.stroke
@@ -474,7 +481,6 @@ class MapPathPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     canvas.drawPath(path, borderPaint);
 
-    // 2. Draw Main Dirt Path
     final roadPaint = Paint()
       ..color = const Color(0xFFD7CCC8) // Light brown
       ..style = PaintingStyle.stroke
@@ -482,27 +488,12 @@ class MapPathPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     canvas.drawPath(path, roadPaint);
 
-    // 3. Draw Dashed Line (Optional - skipping for now to avoid import issues)
-    /*
-    final dashPaint = Paint()
-      ..color = Colors.white.withOpacity(0.6)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4.0;
-    // canvas.drawPath(path, dashPaint);
-    */
-  
-    // Actually simpler: Let's just make it a "stone path" look with no dashes, or simple dots.
-    // I'll stick to a solid lighter inner path for now to be safe.
-    
     final innerRoadPaint = Paint()
       ..color = const Color(0xFFEFEBE9) // Lighter brown center
       ..style = PaintingStyle.stroke
       ..strokeWidth = 20.0
       ..strokeCap = StrokeCap.round;
     canvas.drawPath(path, innerRoadPaint);
-    
-    // Draw stepping stones at intervals? 
-    // Keeping it simple and clean is better than complex and broken.
   }
 
   @override
@@ -512,24 +503,13 @@ class MapPathPainter extends CustomPainter {
 class MapBackgroundPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    // 1. Bug Garden Section (Top)
-    _drawTrees(canvas, size, 0, size.height * 0.35, const Color(0xFF2E7D32)); // Dark Green
-    
-    // 2. Magic Forest (Middle)
+    _drawTrees(canvas, size, 0, size.height * 0.35, const Color(0xFF2E7D32)); 
     _drawClouds(canvas, size, size.height * 0.35, size.height * 0.7);
-    
-    // 3. Star Galaxy (Bottom)
     _drawStars(canvas, size, size.height * 0.7, size.height);
   }
 
   void _drawTrees(Canvas canvas, Size size, double startY, double endY, Color color) {
     final paint = Paint()..color = color.withOpacity(0.4);
-    
-    // Simple tree triangles scattered
-    // Since we don't want random flickering on repaint, we should use deterministic positions or pre-calc.
-    // But CustomPainter repaints often. 
-    // For a hackathon/demo, we'll just fix some positions based on width/height.
-    
     final treePositions = [
       Offset(size.width * 0.1, startY + 50),
       Offset(size.width * 0.8, startY + 100),
@@ -552,7 +532,6 @@ class MapBackgroundPainter extends CustomPainter {
 
   void _drawClouds(Canvas canvas, Size size, double startY, double endY) {
     final paint = Paint()..color = Colors.white.withOpacity(0.3);
-    
     final cloudPositions = [
       Offset(size.width * 0.8, startY + 50),
       Offset(size.width * 0.2, startY + 150),
@@ -570,8 +549,6 @@ class MapBackgroundPainter extends CustomPainter {
 
   void _drawStars(Canvas canvas, Size size, double startY, double endY) {
     final paint = Paint()..color = Colors.white.withOpacity(0.6);
-    
-    // Draw some stars
     final starPositions = [
        Offset(size.width * 0.1, startY + 40),
        Offset(size.width * 0.5, startY + 80),
@@ -586,7 +563,6 @@ class MapBackgroundPainter extends CustomPainter {
       }
     }
     
-    // A planet
     final planetPaint = Paint()..color = Colors.purpleAccent.withOpacity(0.3);
     canvas.drawCircle(Offset(size.width * 0.8, startY + 180), 30, planetPaint);
     final ringPaint = Paint()..color = Colors.white.withOpacity(0.3)..style = PaintingStyle.stroke..strokeWidth = 3;

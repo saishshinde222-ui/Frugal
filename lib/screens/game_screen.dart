@@ -184,8 +184,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
   Future<void> _speakInstruction(Level level) async {
     final localizations = AppLocalizations.of(context);
-    final instruction = localizations.isEnglish ? level.instructionEn : level.instructionEs;
-    await _speak(instruction, language: localizations.isEnglish ? 'en' : 'es');
+    final lang = localizations.isEnglish ? 'en' : 'es';
+    final instruction = level.getInstruction(lang);
+    await _speak(instruction, language: lang);
   }
 
   void _speakInchesValue(double value, AppLocalizations localizations) {
@@ -697,9 +698,16 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       final objectType = shuffledObjectTypes[i % shuffledObjectTypes.length];
       var unitOptions = objectType['units'] as List<Map<String, dynamic>>;
       
-      // Filter if level is specified
+    // ... loop content ...
+    // Filter if level is specified
       if (allowedUnits != null) {
         unitOptions = unitOptions.where((u) => allowedUnits!.contains(u['symbol'])).toList();
+      }
+
+      // FALLBACK: If filtering removed all options, ignore the filter so we at least generate something.
+      if (unitOptions.isEmpty && allowedUnits != null) {
+           // Try again with original list
+           unitOptions = objectType['units'] as List<Map<String, dynamic>>;
       }
 
       if (unitOptions.isEmpty) continue; // Skip if no valid units for this object in this level
@@ -723,6 +731,19 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
         unit: unit,
         isMatched: false,
       ));
+    }
+    
+    // Safety Net: If somehow still empty (e.g. no objects defined), add a dummy one
+    if (_objects.isEmpty) {
+       final dummyUnit = units.first;
+       _objects.add(MeasurementObject(
+         id: 0,
+         emoji: '❓',
+         name: 'Mystery',
+         value: 10,
+         unit: dummyUnit,
+         isMatched: false, 
+       ));
     }
     
     // Create measurement cards (some correct, some distractors)
@@ -1639,7 +1660,8 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildNewLearnSection(Level level, AppLocalizations localizations) {
-      final content = localizations.isEnglish ? level.learnContentEn : level.learnContentEs;
+      final lang = localizations.isEnglish ? 'en' : 'es';
+      final content = level.getLearnContent(lang);
       final parts = content.split('\n\n');
       
       // Determine if we should show the interactive tape measure
@@ -2960,25 +2982,25 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                card.unit.emoji,
-                style: const TextStyle(fontSize: 24),
-              ),
-              const SizedBox(height: 4),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  '${card.value.toStringAsFixed(card.value == card.value.roundToDouble() ? 0 : 1)} ${card.unit.symbol}',
-                  style: GoogleFonts.fredoka(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
+                  Text(
+                    card.unit.emoji,
+                    style: const TextStyle(fontSize: 34),
                   ),
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
+                  const SizedBox(height: 4),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      '${card.value.toStringAsFixed(card.value == card.value.roundToDouble() ? 0 : 1)} ${card.unit.symbol}',
+                      style: GoogleFonts.fredoka(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
             ],
           ),
         ),
@@ -3007,7 +3029,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
             child: Column(
               children: [
                 Text(
-                  localizations.isEnglish ? levelData.worldTitleEn : levelData.worldTitleEs,
+                  levelData.getWorldTitle(localizations.isEnglish ? 'en' : 'es'),
                   style: GoogleFonts.fredoka(
                     color: Colors.amberAccent,
                     fontSize: 16,
@@ -3016,7 +3038,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                   ),
                 ),
                 Text(
-                  localizations.isEnglish ? levelData.titleEn : levelData.titleEs,
+                  levelData.getTitle(localizations.isEnglish ? 'en' : 'es'),
                   style: GoogleFonts.comicNeue(
                     color: Colors.white,
                     fontSize: 22,

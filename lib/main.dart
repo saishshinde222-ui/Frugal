@@ -6,8 +6,13 @@ import 'package:audioplayers/audioplayers.dart';
 import 'screens/home_screen.dart';
 import 'utils/measurement_data.dart';
 import 'utils/app_localizations.dart';
+import 'utils/level_data.dart';
+import 'utils/translation_service.dart';
 
-void main() {
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await TranslationService.initialize();
+  LevelData.ensureInitialized();
   runApp(const MeasurementGameApp());
 }
 
