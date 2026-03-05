@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../utils/app_localizations.dart';
 import '../utils/measurement_data.dart';
+import '../utils/audio_guard.dart';
 import '../utils/level_data.dart';
 import '../utils/game_enums.dart';
 import 'game_screen.dart';
@@ -37,6 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _playBackgroundMusic() async {
     if (_soundEnabled) {
       try {
+        if (!await AudioGuard.soundsValid()) return;
         await _audioPlayer.play(AssetSource('sounds/background_music.mp3'));
         await _audioPlayer.setReleaseMode(ReleaseMode.loop);
       } catch (e) {

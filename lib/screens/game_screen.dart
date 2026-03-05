@@ -13,6 +13,8 @@ import '../utils/app_localizations.dart';
 import '../utils/measurement_data.dart';
 import '../utils/tts_helper.dart';
 import '../utils/level_data.dart';
+import '../utils/audio_guard.dart';
+import '../widgets/weighing_3d_view.dart';
 
 class GameScreen extends StatefulWidget {
   final String? initialMode;
@@ -87,6 +89,21 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   bool _gameComplete = false;
   int _score = 0;
   late ConfettiController _confettiController;
+
+  // Weighing Game state (Ages 3-5)
+  List<WeighingItem> _weighingItems = [];
+  int _weighingIndex = 0;
+  int _weighingSelected = 1;
+  String _weighingFeedback = '';
+  Color _weighingFeedbackColor = Colors.transparent;
+  int _lastSpokenWeighingIndex = -1;
+
+  // Weighing Learn state
+  int _weighingLearnIndex = 0;
+  int _weighingLearnSelected = 1;
+  bool _weighingLearnDone = false;
+  String _weighingLearnFeedback = '';
+  Color _weighingLearnFeedbackColor = Colors.transparent;
   
   Future<void> _initializeTts() async {
     try {
@@ -136,11 +153,33 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     }
   }
 
+  Future<void> _speakPlain(String text, {String? language, bool interrupt = false}) async {
+    if (_isSpeaking && !interrupt) return;
+    try {
+      if (interrupt) {
+        _isSpeaking = false;
+        try {
+          await _flutterTts.stop();
+        } catch (e) {
+          // Ignore stop errors - TTS is optional
+        }
+      }
+      _isSpeaking = true;
+      await TtsHelper.speak(text, language: language);
+      await Future.delayed(const Duration(milliseconds: 100));
+    } catch (e) {
+      // Silently fail - TTS is optional
+    } finally {
+      _isSpeaking = false;
+    }
+  }
+
   Future<void> _unlockAudio() async {
     if (_audioUnlocked) return;
     _audioUnlocked = true;
     _showSoundPrompt = false;
     try {
+      if (!await AudioGuard.soundsValid()) return;
       await _audioPlayer.setVolume(1.0);
       await _audioPlayer.play(AssetSource('sounds/correct.mp3'));
     } catch (e) {
@@ -186,7 +225,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     final localizations = AppLocalizations.of(context);
     final lang = localizations.isEnglish ? 'en' : 'es';
     final instruction = level.getInstruction(lang);
-    await _speak(instruction, language: lang);
+    await _speakPlain(instruction, language: lang, interrupt: true);
   }
 
   void _speakInchesValue(double value, AppLocalizations localizations) {
@@ -798,7 +837,21 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
         _score += 20;
         _playCorrectSound();
         final localizations = AppLocalizations.of(context);
-        _speakUnit(card.value, card.unit, localizations);
+        _speakPlain(
+          localizations.isEnglish ? 'Correct!' : '¡Correcto!',
+          language: localizations.isEnglish ? 'en' : 'es',
+          interrupt: true,
+        );
+        if (widget.levelId == 1) {
+          final valueText = card.value.toStringAsFixed(card.value == card.value.roundToDouble() ? 0 : 1);
+          _speakPlain(
+            '$valueText ${card.unit.symbol}',
+            language: localizations.isEnglish ? 'en' : 'es',
+            interrupt: true,
+          );
+        } else {
+          _speakUnit(card.value, card.unit, localizations);
+        }
         
         if (_matchesFound >= _totalMatches) {
           _gameComplete = true;
@@ -813,9 +866,88 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       } else {
         // Wrong match
         _playWrongSound();
+        final localizations = AppLocalizations.of(context);
+        _speakPlain(
+          localizations.isEnglish ? 'Try again!' : '¡Inténtalo de nuevo!',
+          language: localizations.isEnglish ? 'en' : 'es',
+          interrupt: true,
+        );
       }
       _draggedCard = null;
     });
+  }
+
+  void _ensureWeighingItems() {
+    if (_weighingItems.isNotEmpty) return;
+    _generateWeighingItems();
+  }
+
+  void _generateWeighingItems() {
+    final items = <WeighingItem>[
+      WeighingItem(emoji: '🧸', nameEn: 'Teddy', nameEs: 'Osito', weightBlocks: 2),
+      WeighingItem(emoji: '🍎', nameEn: 'Apple', nameEs: 'Manzana', weightBlocks: 1),
+      WeighingItem(emoji: '🐘', nameEn: 'Elephant', nameEs: 'Elefante', weightBlocks: 5),
+      WeighingItem(emoji: '🍉', nameEn: 'Watermelon', nameEs: 'Sandía', weightBlocks: 4),
+      WeighingItem(emoji: '🚗', nameEn: 'Car', nameEs: 'Auto', weightBlocks: 3),
+      WeighingItem(emoji: '📚', nameEn: 'Books', nameEs: 'Libros', weightBlocks: 3),
+    ];
+
+    items.shuffle(_random);
+    _weighingItems = items.take(5).toList();
+    _weighingIndex = 0;
+    _weighingSelected = 1;
+    _weighingFeedback = '';
+    _weighingFeedbackColor = Colors.transparent;
+    _gameComplete = false;
+    _gameCompleted = false;
+  }
+
+  void _onWeighingSubmit(AppLocalizations localizations) {
+    if (_weighingItems.isEmpty || _gameComplete) return;
+    final item = _weighingItems[_weighingIndex];
+    final isCorrect = _weighingSelected == item.weightBlocks;
+    setState(() {
+      if (isCorrect) {
+        _playCorrectSound();
+        _score += 10;
+        _weighingFeedback = localizations.isEnglish ? 'Correct!' : '¡Correcto!';
+        _weighingFeedbackColor = Colors.green;
+        _speakPlain(
+          localizations.isEnglish
+              ? 'Great job! ${item.weightBlocks} blocks is correct.'
+              : '¡Muy bien! ${item.weightBlocks} bloques es correcto.',
+          language: localizations.isEnglish ? 'en' : 'es',
+          interrupt: true,
+        );
+      } else {
+        _playWrongSound();
+        _weighingFeedback = localizations.isEnglish ? 'Try again!' : '¡Inténtalo de nuevo!';
+        _weighingFeedbackColor = Colors.orange;
+        _speakPlain(
+          localizations.isEnglish ? 'Try a different number of blocks.' : 'Intenta con otra cantidad de bloques.',
+          language: localizations.isEnglish ? 'en' : 'es',
+          interrupt: true,
+        );
+      }
+    });
+
+    if (isCorrect) {
+      Future.delayed(const Duration(milliseconds: 600), () {
+        if (!mounted) return;
+        setState(() {
+          if (_weighingIndex >= _weighingItems.length - 1) {
+            _gameCompleted = true;
+            _confettiController.play();
+            _showLevelCompleteDialog();
+          } else {
+            _weighingIndex++;
+            _weighingSelected = 1;
+            _weighingFeedback = '';
+            _weighingFeedbackColor = Colors.transparent;
+          }
+        });
+      });
+    }
   }
 
   void _showGameOver() {
@@ -876,6 +1008,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
   void _playCorrectSound() async {
     try {
+      if (!await AudioGuard.soundsValid()) return;
       if (!_audioUnlocked) {
         await _unlockAudio();
         return;
@@ -888,6 +1021,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
   void _playWrongSound() async {
     try {
+      if (!await AudioGuard.soundsValid()) return;
       if (!_audioUnlocked) {
         await _unlockAudio();
         return;
@@ -1180,7 +1314,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                     onPressed: () {
                       setState(() {
                          _lessonStep = 1;
-                         _speak(actionText);
+                         _speakPlain(actionText, language: localizations.isEnglish ? 'en' : 'es', interrupt: true);
                       });
                     },
                   )
@@ -1608,6 +1742,12 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                _buildReviewButton(localizations),
             ],
           );
+          if (_currentMode == 'weighing' || level.gameMode == 'weighing') return Stack(
+            children: [
+              _buildWeighingGame(localizations),
+              _buildReviewButton(localizations),
+            ],
+          );
           if (_currentMode == 'lab' || level.gameMode == 'lab') return Stack(
             children: [
               _buildPracticeMode(localizations),
@@ -1670,6 +1810,9 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       String unitSymbol = 'cm';
       if (level.allowedUnitSymbols.isNotEmpty) unitSymbol = level.allowedUnitSymbols.first;
 
+      final bool isWeighingLevel = level.id == 2;
+      final bool allowPlay = isWeighingLevel ? _weighingLearnDone : (!showTapeMeasure || _lessonStep == 2);
+
       return SingleChildScrollView(
         child: Padding(
           padding: const EdgeInsets.only(bottom: 40.0),
@@ -1678,7 +1821,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                 const SizedBox(height: 20),
                 // Mascot Animation
                 GestureDetector(
-                   onTap: () => _speak(content),
+                   onTap: () => _speakPlain(content, language: localizations.isEnglish ? 'en' : 'es', interrupt: true),
                    child: Container(
                      width: 120, height: 120,
                      decoration: BoxDecoration(
@@ -1745,11 +1888,16 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
                    const SizedBox(height: 10), // Reduced gap
                    _buildInteractiveTapeArea(unitSymbol),
                 ],
+
+                if (isWeighingLevel) ...[
+                  const SizedBox(height: 10),
+                  _buildWeighingLearnSection(localizations),
+                ],
                 
                 const SizedBox(height: 20),
                 
                 // Interactive Button - Only enable if practice is done (or if no practice needed)
-                if (!showTapeMeasure || _lessonStep == 2)
+                if (allowPlay)
                 ElevatedButton.icon(
                   onPressed: () {
                      // Mark Learn as done
@@ -2796,6 +2944,560 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       ),
     );
   }
+
+  Widget _buildWeighingGame(AppLocalizations localizations) {
+    _ensureWeighingItems();
+    final item = _weighingItems.isNotEmpty ? _weighingItems[_weighingIndex] : null;
+    final name = item == null ? '' : (localizations.isEnglish ? item.nameEn : item.nameEs);
+    if (item != null && _lastSpokenWeighingIndex != _weighingIndex) {
+      _lastSpokenWeighingIndex = _weighingIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _speakPlain(
+          localizations.isEnglish
+              ? 'How many blocks does the ${item.nameEn} weigh?'
+              : '¿Cuántos bloques pesa ${item.nameEs}?',
+          language: localizations.isEnglish ? 'en' : 'es',
+          interrupt: true,
+        );
+      });
+    }
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: CustomPaint(
+            painter: _WeighingRoomPainter(),
+          ),
+        ),
+        Positioned(
+          top: 80,
+          left: 30,
+          child: _buildFloatingOrb(const Color(0xFFFFD700), 26),
+        ),
+        Positioned(
+          top: 140,
+          right: 40,
+          child: _buildFloatingOrb(const Color(0xFF7CFFCB), 20),
+        ),
+        Positioned(
+          bottom: 160,
+          left: 20,
+          child: _buildFloatingOrb(const Color(0xFFFF9EF5), 18),
+        ),
+        Column(
+          children: [
+            const SizedBox(height: 12),
+            Text(
+              localizations.isEnglish ? 'Weigh the Item!' : '¡Pesa el objeto!',
+              style: GoogleFonts.fredoka(
+                color: Colors.white,
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+                shadows: [Shadow(color: Colors.black.withOpacity(0.5), blurRadius: 4)],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              localizations.isEnglish
+                  ? 'Add blocks until the scale feels balanced.'
+                  : 'Agrega bloques hasta que la balanza se sienta equilibrada.',
+              style: GoogleFonts.comicNeue(
+                color: Colors.white.withOpacity(0.9),
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            if (item != null)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(24),
+                    child: Weighing3DView(
+                      emoji: item.emoji,
+                      blocks: _weighingSelected,
+                      target: item.weightBlocks,
+                    ),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 12),
+            _buildWeighingControls(localizations),
+            const SizedBox(height: 10),
+            if (_weighingFeedback.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                decoration: BoxDecoration(
+                  color: _weighingFeedbackColor.withOpacity(0.2),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: _weighingFeedbackColor, width: 2),
+                ),
+                child: Text(
+                  _weighingFeedback,
+                  style: GoogleFonts.fredoka(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 12),
+            Text(
+              localizations.isEnglish
+                  ? 'Item ${_weighingIndex + 1} of ${_weighingItems.length}'
+                  : 'Objeto ${_weighingIndex + 1} de ${_weighingItems.length}',
+              style: GoogleFonts.comicNeue(color: Colors.white70, fontSize: 14),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFloatingOrb(Color color, double size) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [color.withOpacity(0.9), color.withOpacity(0.2)],
+        ),
+        boxShadow: [BoxShadow(color: color.withOpacity(0.6), blurRadius: 12)],
+      ),
+    );
+  }
+
+  Widget _buildWeighingControls(AppLocalizations localizations) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        IconButton(
+          onPressed: () {
+            setState(() {
+              _weighingSelected = (_weighingSelected - 1).clamp(1, 5);
+            });
+          },
+          icon: const Icon(Icons.remove_circle, color: Colors.white),
+          iconSize: 40,
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.orange, width: 3),
+          ),
+          child: Text(
+            '${_weighingSelected} ${localizations.isEnglish ? "blocks" : "bloques"}',
+            style: GoogleFonts.fredoka(fontSize: 18, color: Colors.black87),
+          ),
+        ),
+        IconButton(
+          onPressed: () {
+            setState(() {
+              _weighingSelected = (_weighingSelected + 1).clamp(1, 5);
+            });
+          },
+          icon: const Icon(Icons.add_circle, color: Colors.white),
+          iconSize: 40,
+        ),
+        const SizedBox(width: 10),
+        ElevatedButton(
+          onPressed: () => _onWeighingSubmit(localizations),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.yellow,
+            foregroundColor: Colors.black,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          ),
+          child: Text(
+            localizations.isEnglish ? 'Check' : 'Comprobar',
+            style: GoogleFonts.fredoka(fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildWeighingScale({
+    required String itemEmoji,
+    required String itemLabel,
+    required int targetBlocks,
+    required int selectedBlocks,
+  }) {
+    final diff = (selectedBlocks - targetBlocks).clamp(-3, 3);
+    final tilt = diff * 0.08;
+    final leftLift = diff > 0 ? 10.0 : 0.0;
+    final rightLift = diff < 0 ? 10.0 : 0.0;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.95),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: Colors.white, width: 3),
+        boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 14, offset: Offset(0, 6))],
+      ),
+      child: Column(
+        children: [
+          Text(
+            itemLabel,
+            style: GoogleFonts.fredoka(fontSize: 26, fontWeight: FontWeight.bold, color: Colors.black87),
+          ),
+          const SizedBox(height: 10),
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: tilt),
+            duration: const Duration(milliseconds: 250),
+            builder: (context, value, child) {
+              return Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.001)
+                  ..rotateZ(value),
+                child: child,
+              );
+            },
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // Beam
+                Container(
+                  width: 360,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [Colors.grey.shade300, Colors.grey.shade600],
+                    ),
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 4))],
+                  ),
+                ),
+                // Pivot
+                Positioned(
+                  bottom: -12,
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      color: Colors.orange.shade400,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.brown.shade600, width: 2),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  bottom: -30,
+                  child: CustomPaint(
+                    size: const Size(30, 22),
+                    painter: _TrianglePainter(color: Colors.orange.shade400),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              Column(
+                children: [
+                  Transform.translate(
+                    offset: Offset(0, leftLift),
+                    child: _buildSpotlightObject(itemEmoji),
+                  ),
+                  const SizedBox(height: 8),
+                  Transform.translate(
+                    offset: Offset(0, leftLift),
+                    child: _buildScalePlate(),
+                  ),
+                ],
+              ),
+              Column(
+                children: [
+                  Transform.translate(
+                    offset: Offset(0, rightLift),
+                    child: _build3DBlockStack(selectedBlocks),
+                  ),
+                  const SizedBox(height: 8),
+                  Transform.translate(
+                    offset: Offset(0, rightLift),
+                    child: _buildScalePlate(),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            height: 12,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: Colors.brown.shade300,
+              borderRadius: BorderRadius.circular(6),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScalePlate() {
+    return Container(
+      width: 180,
+      height: 18,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Colors.grey.shade200, Colors.grey.shade500],
+        ),
+        borderRadius: BorderRadius.circular(10),
+        boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4, offset: Offset(0, 2))],
+      ),
+    );
+  }
+
+  Widget _build3DBlockStack(int count) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: List.generate(
+        count,
+        (index) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: _build3DBlock(),
+        ),
+      ),
+    );
+  }
+
+  Widget _build3DBlock() {
+    return SizedBox(
+      width: 84,
+      height: 40,
+      child: Stack(
+        children: [
+          Positioned(
+            left: 8,
+            top: 8,
+            right: 0,
+            bottom: 0,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Colors.brown.shade400,
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            top: 0,
+            right: 8,
+            bottom: 8,
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [Colors.orange.shade200, Colors.orange.shade400],
+                ),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.brown.shade500, width: 2),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 8,
+            top: 0,
+            bottom: 6,
+            child: Container(
+              width: 12,
+              decoration: BoxDecoration(
+                color: Colors.orange.shade700,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSpotlightObject(String emoji) {
+    return Container(
+      width: 120,
+      height: 120,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: RadialGradient(
+          colors: [Colors.white, Colors.yellow.shade100],
+        ),
+        boxShadow: [
+          BoxShadow(color: Colors.orange.withOpacity(0.5), blurRadius: 20, spreadRadius: 2),
+        ],
+      ),
+      child: Center(
+        child: Text(
+          emoji,
+          style: const TextStyle(fontSize: 72),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWeighingLearnSection(AppLocalizations localizations) {
+    final learnItems = <WeighingItem>[
+      WeighingItem(emoji: '🍎', nameEn: 'Apple', nameEs: 'Manzana', weightBlocks: 1),
+      WeighingItem(emoji: '🧸', nameEn: 'Teddy', nameEs: 'Osito', weightBlocks: 2),
+      WeighingItem(emoji: '🍉', nameEn: 'Watermelon', nameEs: 'Sandía', weightBlocks: 4),
+    ];
+    final item = learnItems[_weighingLearnIndex.clamp(0, learnItems.length - 1)];
+    final name = localizations.isEnglish ? item.nameEn : item.nameEs;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.9),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.orange, width: 3),
+        boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 4))],
+      ),
+      child: Column(
+        children: [
+          Text(
+            localizations.isEnglish ? 'Count the blocks to weigh it' : 'Cuenta los bloques para pesarlo',
+            style: GoogleFonts.fredoka(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.black87),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 260,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Weighing3DView(
+                emoji: item.emoji,
+                blocks: _weighingLearnSelected,
+                target: item.weightBlocks,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconButton(
+                onPressed: _weighingLearnDone
+                    ? null
+                    : () {
+                        setState(() {
+                          _weighingLearnSelected = (_weighingLearnSelected - 1).clamp(1, 5);
+                        });
+                      },
+                icon: const Icon(Icons.remove_circle, color: Colors.orange),
+                iconSize: 36,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${_weighingLearnSelected} ${localizations.isEnglish ? "blocks" : "bloques"}',
+                style: GoogleFonts.fredoka(fontSize: 18, color: Colors.black87),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                onPressed: _weighingLearnDone
+                    ? null
+                    : () {
+                        setState(() {
+                          _weighingLearnSelected = (_weighingLearnSelected + 1).clamp(1, 5);
+                        });
+                      },
+                icon: const Icon(Icons.add_circle, color: Colors.orange),
+                iconSize: 36,
+              ),
+              const SizedBox(width: 10),
+              ElevatedButton(
+                onPressed: _weighingLearnDone
+                    ? null
+                    : () => _onWeighingLearnSubmit(item, localizations),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.yellow,
+                  foregroundColor: Colors.black,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                ),
+                child: Text(
+                  localizations.isEnglish ? 'Check' : 'Comprobar',
+                  style: GoogleFonts.fredoka(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (_weighingLearnFeedback.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: _weighingLearnFeedbackColor.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _weighingLearnFeedbackColor, width: 2),
+              ),
+              child: Text(
+                _weighingLearnFeedback,
+                style: GoogleFonts.comicNeue(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.black87,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  void _onWeighingLearnSubmit(WeighingItem item, AppLocalizations localizations) {
+    if (_weighingLearnDone) return;
+    final isCorrect = _weighingLearnSelected == item.weightBlocks;
+    setState(() {
+      if (isCorrect) {
+        _weighingLearnFeedback = localizations.isEnglish ? 'Yes! It weighs ${item.weightBlocks} blocks.' : '¡Sí! Pesa ${item.weightBlocks} bloques.';
+        _weighingLearnFeedbackColor = Colors.green;
+        _speakPlain(
+          localizations.isEnglish
+              ? 'Yes! ${item.nameEn} weighs ${item.weightBlocks} blocks.'
+              : '¡Sí! ${item.nameEs} pesa ${item.weightBlocks} bloques.',
+          language: localizations.isEnglish ? 'en' : 'es',
+          interrupt: true,
+        );
+      } else {
+        _weighingLearnFeedback = localizations.isEnglish ? 'Try a different number.' : 'Intenta con otro número.';
+        _weighingLearnFeedbackColor = Colors.orange;
+        _speakPlain(
+          localizations.isEnglish ? 'Try a different number.' : 'Intenta con otro número.',
+          language: localizations.isEnglish ? 'en' : 'es',
+          interrupt: true,
+        );
+      }
+    });
+
+    if (isCorrect) {
+      _playCorrectSound();
+      Future.delayed(const Duration(milliseconds: 600), () {
+        if (!mounted) return;
+        setState(() {
+          if (_weighingLearnIndex >= 2) {
+            _weighingLearnDone = true;
+            _weighingLearnFeedback = localizations.isEnglish ? 'Great! You are ready to play.' : '¡Genial! Ya puedes jugar.';
+            _weighingLearnFeedbackColor = Colors.green;
+          } else {
+            _weighingLearnIndex++;
+            _weighingLearnSelected = 1;
+            _weighingLearnFeedback = '';
+            _weighingLearnFeedbackColor = Colors.transparent;
+          }
+        });
+      });
+    } else {
+      _playWrongSound();
+    }
+  }
   
   Widget _buildObject(MeasurementObject object, AppLocalizations localizations) {
     return DragTarget<MeasurementCard>(
@@ -3165,6 +3867,13 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildGameInstructions(AppLocalizations localizations) {
+    final instructionText = _currentMode == 'weighing'
+        ? (localizations.isEnglish
+            ? 'Add blocks to weigh the item!'
+            : '¡Agrega bloques para pesar el objeto!')
+        : (localizations.isEnglish
+            ? '🎮 Tap cards to flip them! Find matching pairs! 🎮'
+            : '🎮 ¡Toca las tarjetas para voltearlas! ¡Encuentra las parejas! 🎮');
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       decoration: BoxDecoration(
@@ -3173,9 +3882,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
         border: Border.all(color: Colors.yellow.withOpacity(0.5), width: 2),
       ),
       child: Text(
-        localizations.isEnglish
-          ? '🎮 Tap cards to flip them! Find matching pairs! 🎮'
-          : '🎮 ¡Toca las tarjetas para voltearlas! ¡Encuentra las parejas! 🎮',
+        instructionText,
         style: const TextStyle(
           color: Colors.white,
           fontSize: 14,
@@ -3636,6 +4343,20 @@ class MeasurementCard {
   });
 }
 
+class WeighingItem {
+  final String emoji;
+  final String nameEn;
+  final String nameEs;
+  final int weightBlocks;
+
+  WeighingItem({
+    required this.emoji,
+    required this.nameEn,
+    required this.nameEs,
+    required this.weightBlocks,
+  });
+}
+
 class Gate {
   final double requiredValue;
   final MeasurementUnit requiredUnit;
@@ -3648,6 +4369,67 @@ class Gate {
   });
 }
 
+
+class _TrianglePainter extends CustomPainter {
+  final Color color;
+
+  _TrianglePainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    final path = Path()
+      ..moveTo(size.width / 2, size.height)
+      ..lineTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrianglePainter oldDelegate) {
+    return oldDelegate.color != color;
+  }
+}
+
+class _WeighingRoomPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final background = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [const Color(0xFF4C2C92), const Color(0xFF8B5CF6), const Color(0xFFC4B5FD)],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), background);
+
+    final floorTop = size.height * 0.6;
+    final floorPaint = Paint()
+      ..color = const Color(0xFF5C3B9C).withOpacity(0.8);
+    canvas.drawRect(Rect.fromLTWH(0, floorTop, size.width, size.height - floorTop), floorPaint);
+
+    final linePaint = Paint()
+      ..color = Colors.white.withOpacity(0.15)
+      ..strokeWidth = 2;
+
+    for (int i = 0; i < 8; i++) {
+      final t = i / 8;
+      final y = floorTop + (size.height - floorTop) * t;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+    }
+
+    for (int i = 0; i < 8; i++) {
+      final t = i / 8;
+      final x = size.width * t;
+      canvas.drawLine(Offset(x, floorTop), Offset(size.width / 2, size.height), linePaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _WeighingRoomPainter oldDelegate) {
+    return false;
+  }
+}
 
 // Custom painter for game background
 class _GameBackgroundPainter extends CustomPainter {

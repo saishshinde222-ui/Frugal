@@ -50,9 +50,9 @@ class LevelData {
     TranslationService.register('l1_instr', {'en': 'Tap the BIG animal!', 'es': '¡Toca el animal GRANDE!'});
     TranslationService.register('l1_learn', {'en': 'Some things are BIG like an Elephant 🐘. Some things are SMALL like a Mouse 🐁.', 'es': 'Algunas cosas son GRANDES como un Elefante 🐘. Otras son PEQUEÑAS como un Ratón 🐁.'});
 
-    TranslationService.register('l2_title', {'en': 'Heavy vs Light', 'es': 'Pesado vs Ligero'});
-    TranslationService.register('l2_instr', {'en': 'Put the heavy item down!', 'es': '¡Pon el objeto pesado abajo!'});
-    TranslationService.register('l2_learn', {'en': 'A rock 🪨 is HEAVY. A feather 🪶 is LIGHT.', 'es': 'Una roca 🪨 es PESADA. Una pluma 🪶 es LIGERA.'});
+    TranslationService.register('l2_title', {'en': 'Weigh It!', 'es': '¡Pésalo!'});
+    TranslationService.register('l2_instr', {'en': 'Count the blocks to weigh it!', 'es': '¡Cuenta los bloques para pesarlo!'});
+    TranslationService.register('l2_learn', {'en': 'We measure weight with a scale. Heavier things need MORE blocks.', 'es': 'Medimos el peso con una balanza. Las cosas más pesadas necesitan MÁS bloques.'});
 
     TranslationService.register('l3_title', {'en': 'Full vs Empty', 'es': 'Lleno vs Vacío'});
     TranslationService.register('l3_instr', {'en': 'Which bucket is FULL?', 'es': '¿Qué cubeta está LLENA?'});
@@ -90,7 +90,7 @@ class LevelData {
     Level(
       id: 2, ageGroup: AgeGroup.earlyLearners, topic: Topic.weight, worldTitleKey: 'w_playground',
       titleKey: 'l2_title', instructionKey: 'l2_instr', learnContentKey: 'l2_learn',
-      gameMode: 'matching', allowedUnitSymbols: ['kg', 'g'], icon: '⚖️',
+      gameMode: 'weighing', allowedUnitSymbols: [], icon: '⚖️',
       systems: [MeasurementSystem.universal],
     ),
     Level(
