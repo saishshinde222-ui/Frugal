@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter_animate/flutter_animate.dart';
-import 'package:audioplayers/audioplayers.dart';
 
 import 'screens/home_screen.dart';
-import 'utils/measurement_data.dart';
 import 'utils/app_localizations.dart';
 
 void main() {

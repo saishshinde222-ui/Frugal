@@ -1,17 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:audioplayers/audioplayers.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../utils/app_localizations.dart';
-import '../utils/measurement_data.dart';
-import 'game_screen.dart';
-import 'settings_screen.dart';
+import '../utils/google_fonts.dart';
 import 'pathway_screen.dart';
+import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final Function(Locale)? onLanguageChanged;
-  
+
   const HomeScreen({super.key, this.onLanguageChanged});
 
   @override
@@ -21,7 +19,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final AudioPlayer _audioPlayer = AudioPlayer();
   bool _soundEnabled = true;
-  
+
   String get _currentLanguage => Localizations.localeOf(context).languageCode;
 
   @override
@@ -36,7 +34,7 @@ class _HomeScreenState extends State<HomeScreen> {
         await _audioPlayer.play(AssetSource('sounds/background_music.mp3'));
         await _audioPlayer.setReleaseMode(ReleaseMode.loop);
       } catch (e) {
-        // Handle audio error gracefully
+        // Handle audio error gracefully.
       }
     }
   }
@@ -50,7 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
-    
+
     return Scaffold(
       body: Container(
         decoration: const BoxDecoration(
@@ -69,11 +67,9 @@ class _HomeScreenState extends State<HomeScreen> {
           child: SingleChildScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
             child: Padding(
-              padding: const EdgeInsets.all(20.0),
+              padding: const EdgeInsets.all(20),
               child: Column(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Language Toggle
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
@@ -85,71 +81,84 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _buildLanguageButton('en', '🇺🇸', localizations),
-                            _buildLanguageButton('es', '🇪🇸', localizations),
+                            _buildLanguageButton('en', '🇺🇸'),
+                            _buildLanguageButton('es', '🇪🇸'),
                           ],
                         ),
                       ),
                     ],
                   ),
-                  
-                  const SizedBox(height: 40),
-                  
-                  // Game Title
+                  const SizedBox(height: 36),
                   Text(
                     localizations.gameTitle,
+                    textAlign: TextAlign.center,
                     style: GoogleFonts.fredoka(
-                      fontSize: 52,
+                      fontSize: 48,
                       fontWeight: FontWeight.bold,
                       color: Colors.white,
                       shadows: [
                         Shadow(
                           offset: const Offset(3, 3),
                           blurRadius: 6,
-                          color: Colors.black.withOpacity(0.4),
+                          color: Colors.black.withOpacity(0.35),
                         ),
                       ],
                     ),
-                  ).animate().fadeIn(duration: 800.ms).slideY(begin: -0.3),
-                  
-                  const SizedBox(height: 20),
-                  
-                  // Subtitle
+                  ).animate().fadeIn(duration: 800.ms).slideY(begin: -0.2),
+                  const SizedBox(height: 16),
                   Text(
-                    localizations.gameInstructions,
+                    localizations.isEnglish
+                        ? 'Choose an age group first. Each path only shows games that best fit that learner.'
+                        : 'Elige primero un grupo de edad. Cada ruta solo muestra juegos que mejor se ajustan a ese niño.',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.comicNeue(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white.withOpacity(0.9),
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white.withOpacity(0.92),
                     ),
-                  ).animate().fadeIn(delay: 300.ms, duration: 800.ms),
-                  
-                  const SizedBox(height: 60),
-                
-                // Main "Start Adventure" Card
-                _buildModeCard(
-                  context,
-                  localizations.isEnglish ? '🚀 Start Adventure' : '🚀 Comenzar Aventura',
-                  localizations.isEnglish
-                    ? 'Begin your journey through the Bug Garden, Magic Forest, and Space!'
-                    : '¡Comienza tu viaje por el Jardín de Bichos, el Bosque Mágico y el Espacio!',
-                  const Color(0xFFFF9800), // Orange for excitement
-                  () => _navigateToPathway(context),
-                ).animate().scale(delay: 500.ms, duration: 600.ms)
-                 .shimmer(delay: 1000.ms, duration: 1500.ms), // Add shimmer to call attention
-                
-                const SizedBox(height: 30),
-                
-                // Settings Button
-                _buildGameButton(
-                  context,
-                  localizations.settingsButton,
-                  Icons.settings,
-                  () => _navigateToSettings(context),
-                ).animate().scale(delay: 1000.ms, duration: 600.ms),
-                  
-                  const SizedBox(height: 40),
+                  ).animate().fadeIn(delay: 250.ms, duration: 700.ms),
+                  const SizedBox(height: 34),
+                  _buildAgeGroupCard(
+                    ageGroup: '3-5',
+                    emoji: '🐞',
+                    title: localizations.isEnglish ? 'Ages 3-5' : 'Edades 3-5',
+                    description: localizations.isEnglish
+                        ? 'Perfect for first taps, matching, big-or-small choices, and simple size order.'
+                        : 'Perfecto para primeros toques, emparejar, elegir grande o pequeño y ordenar tamaños.',
+                    color: const Color(0xFF43A047),
+                    tags: localizations.isEnglish
+                        ? ['Match', 'Big or Small', 'Size Order']
+                        : ['Emparejar', 'Grande o pequeño', 'Ordenar tamaños'],
+                  ).animate().scale(delay: 450.ms, duration: 450.ms),
+                  const SizedBox(height: 18),
+                  _buildAgeGroupCard(
+                    ageGroup: '6-8',
+                    emoji: '🌲',
+                    title: localizations.isEnglish ? 'Ages 6-8' : 'Edades 6-8',
+                    description: localizations.isEnglish
+                        ? 'Best for growing learners ready for meters, feet, yards, and stronger practice rounds.'
+                        : 'Ideal para quienes ya están listos para metros, pies, yardas y rondas de práctica más fuertes.',
+                    color: const Color(0xFF1E88E5),
+                    tags: localizations.isEnglish
+                        ? ['Forest Match', 'Labs', 'Medium Units']
+                        : ['Bosque', 'Laboratorios', 'Unidades medianas'],
+                  ).animate().scale(delay: 650.ms, duration: 450.ms),
+                  const SizedBox(height: 18),
+                  _buildAgeGroupCard(
+                    ageGroup: '9-12',
+                    emoji: '🚀',
+                    title: localizations.isEnglish ? 'Ages 9-12' : 'Edades 9-12',
+                    description: localizations.isEnglish
+                        ? 'Built for advanced play with longer distances, mixed mastery, and bigger challenges.'
+                        : 'Hecho para juego avanzado con distancias largas, dominio mixto y retos más grandes.',
+                    color: const Color(0xFF5E35B1),
+                    tags: localizations.isEnglish
+                        ? ['Galaxy Quest', 'Big Distances', 'Mastery']
+                        : ['Galaxia', 'Grandes distancias', 'Dominio'],
+                  ).animate().scale(delay: 850.ms, duration: 450.ms),
+                  const SizedBox(height: 28),
+                  _buildSettingsButton(localizations),
+                  const SizedBox(height: 28),
                 ],
               ),
             ),
@@ -159,9 +168,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildLanguageButton(String languageCode, String flag, AppLocalizations localizations) {
+  Widget _buildLanguageButton(String languageCode, String flag) {
     final isSelected = _currentLanguage == languageCode;
-    
+
     return GestureDetector(
       onTap: () => _changeLanguage(languageCode),
       child: Container(
@@ -181,48 +190,88 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildModeCard(BuildContext context, String title, String description, Color color, VoidCallback onTap) {
+  Widget _buildAgeGroupCard({
+    required String ageGroup,
+    required String emoji,
+    required String title,
+    required String description,
+    required Color color,
+    required List<String> tags,
+  }) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: () => _navigateToPathway(ageGroup),
       child: Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [color, color.withOpacity(0.7)],
+            colors: [color, color.withOpacity(0.72)],
           ),
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(26),
           border: Border.all(color: Colors.white, width: 2),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.3),
-              blurRadius: 10,
-              spreadRadius: 2,
-              offset: const Offset(0, 5),
+              color: Colors.black.withOpacity(0.28),
+              blurRadius: 12,
+              spreadRadius: 1,
+              offset: const Offset(0, 6),
             ),
           ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title,
-              style: GoogleFonts.fredoka(
-                color: Colors.white,
-                fontSize: 26,
-                fontWeight: FontWeight.bold,
-              ),
+            Row(
+              children: [
+                Text(emoji, style: const TextStyle(fontSize: 34)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: GoogleFonts.fredoka(
+                      color: Colors.white,
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Text(
               description,
               style: GoogleFonts.comicNeue(
-                color: Colors.white.withOpacity(0.9),
-                fontSize: 17,
-                fontWeight: FontWeight.w600,
+                color: Colors.white.withOpacity(0.95),
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
               ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: tags
+                  .map(
+                    (tag) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.18),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white.withOpacity(0.28)),
+                      ),
+                      child: Text(
+                        tag,
+                        style: GoogleFonts.fredoka(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
             ),
           ],
         ),
@@ -230,9 +279,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildGameButton(BuildContext context, String text, IconData icon, VoidCallback onTap) {
+  Widget _buildSettingsButton(AppLocalizations localizations) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: _navigateToSettings,
       child: Container(
         width: double.infinity,
         height: 70,
@@ -256,10 +305,10 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, color: Colors.white, size: 30),
+            const Icon(Icons.settings, color: Colors.white, size: 30),
             const SizedBox(width: 15),
             Text(
-              text,
+              localizations.settingsButton,
               style: GoogleFonts.fredoka(
                 color: Colors.white,
                 fontSize: 26,
@@ -272,85 +321,25 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildUnitsPreview(BuildContext context, AppLocalizations localizations) {
-    final units = MeasurementData.getRandomUnits(4);
-    
-    return Column(
-      children: [
-        Text(
-          localizations.isEnglish ? 'Learn these measurements!' : '¡Aprende estas medidas!',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        const SizedBox(height: 15),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-          children: units.map((unit) => _buildUnitCard(unit, localizations)).toList(),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildUnitCard(MeasurementUnit unit, AppLocalizations localizations) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.2),
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: Colors.white.withOpacity(0.3)),
-      ),
-      child: Column(
-        children: [
-          Text(unit.emoji, style: const TextStyle(fontSize: 30)),
-          const SizedBox(height: 5),
-          Text(
-            localizations.isEnglish ? unit.nameEn : unit.nameEs,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
-    );
-  }
-
   void _changeLanguage(String languageCode) {
     final locale = Locale(languageCode, '');
     widget.onLanguageChanged?.call(locale);
-    // Force rebuild after language change
     setState(() {});
   }
 
-  void _navigateToGame(BuildContext context, String mode) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => GameScreen(
-          initialMode: mode,
-          onLanguageChanged: widget.onLanguageChanged,
-        ),
-      ),
-    );
-  }
-
-  void _navigateToPathway(BuildContext context) {
+  void _navigateToPathway(String ageGroup) {
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => PathwayScreen(
+          ageGroup: ageGroup,
           onLanguageChanged: widget.onLanguageChanged,
         ),
       ),
     );
   }
 
-  void _navigateToSettings(BuildContext context) {
+  void _navigateToSettings() {
     Navigator.push(
       context,
       MaterialPageRoute(

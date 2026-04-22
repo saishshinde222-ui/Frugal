@@ -1,26 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
-import 'package:google_fonts/google_fonts.dart';
 import '../utils/level_data.dart';
 import '../utils/app_localizations.dart';
+import '../utils/google_fonts.dart';
 import 'game_screen.dart';
 
 class PathwayScreen extends StatefulWidget {
+  final String ageGroup;
   final Function(Locale)? onLanguageChanged;
   
-  const PathwayScreen({super.key, this.onLanguageChanged});
+  const PathwayScreen({super.key, required this.ageGroup, this.onLanguageChanged});
 
   @override
   State<PathwayScreen> createState() => _PathwayScreenState();
 }
 
 class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProviderStateMixin {
-  int _unlockedLevel = 1; 
+  int _unlockedLevelIndex = 0;
   late List<Offset> _levelPositions;
   late final AnimationController _mascotController;
   
   // Track progress: LevelID -> {learn: bool, game: bool}
   final Map<int, Map<String, bool>> _levelProgress = {};
+
+  List<Level> get _visibleLevels =>
+      LevelData.levels.where((level) => level.ageGroup == widget.ageGroup).toList();
 
   @override
   void initState() {
@@ -40,7 +44,7 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
     // greater amplitude for zigzag
     final offset = width * 0.25; 
     
-    final int totalLevels = LevelData.levels.length;
+    final int totalLevels = _visibleLevels.length;
     _levelPositions = [];
     
     // Dynamic generation of zigzag path
@@ -111,15 +115,29 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
   }
 
   Color _getWorldColor(int levelId) {
-    if (levelId <= 2) return const Color(0xFF4CAF50); // Bug Garden (Green)
-    if (levelId <= 4) return const Color(0xFF2196F3); // Magic Forest (Blue/Teal)
-    return const Color(0xFF673AB7); // Star Galaxy (Purple)
+    final level = LevelData.getLevel(levelId);
+    if (level.ageGroup == '3-5') return const Color(0xFF43A047);
+    if (level.ageGroup == '6-8') return const Color(0xFF2196F3);
+    return const Color(0xFF673AB7);
+  }
+
+  String _getAgeGroupTitle(AppLocalizations localizations) {
+    switch (widget.ageGroup) {
+      case '3-5':
+        return localizations.isEnglish ? 'Ages 3-5' : 'Edades 3-5';
+      case '6-8':
+        return localizations.isEnglish ? 'Ages 6-8' : 'Edades 6-8';
+      default:
+        return localizations.isEnglish ? 'Ages 9-12' : 'Edades 9-12';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final localizations = AppLocalizations.of(context);
-    final currentWorldColor = _getWorldColor(_unlockedLevel);
+    final levels = _visibleLevels;
+    final safeLevel = levels[_unlockedLevelIndex.clamp(0, levels.length - 1)];
+    final currentWorldColor = _getWorldColor(safeLevel.id);
 
     return Scaffold(
       body: AnimatedContainer(
@@ -159,17 +177,31 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
             onPressed: () => Navigator.pop(context),
           ),
           Expanded(
-            child: Text(
-              localizations.isEnglish ? 'Learning Adventure' : 'Aventura de Aprendizaje',
-              textAlign: TextAlign.center,
-              style: GoogleFonts.fredoka(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-                shadows: [
-                  Shadow(offset: const Offset(2, 2), blurRadius: 4, color: Colors.black26),
-                ],
-              ),
+            child: Column(
+              children: [
+                Text(
+                  _getAgeGroupTitle(localizations),
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.fredoka(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                    shadows: [
+                      Shadow(offset: const Offset(2, 2), blurRadius: 4, color: Colors.black26),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  localizations.isEnglish ? 'Learning Adventure' : 'Aventura de Aprendizaje',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.comicNeue(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white.withOpacity(0.9),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(width: 48),
@@ -179,10 +211,8 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
   }
 
   String _getCurrentWorldTitle(AppLocalizations localizations) {
-    final level = LevelData.levels.firstWhere(
-      (l) => l.id == _unlockedLevel.clamp(1, LevelData.levels.length),
-      orElse: () => LevelData.levels.first,
-    );
+    final levels = _visibleLevels;
+    final level = levels[_unlockedLevelIndex.clamp(0, levels.length - 1)];
     return localizations.isEnglish ? level.worldTitleEn : level.worldTitleEs;
   }
 
@@ -191,6 +221,8 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
       case '🐜': return Icons.bug_report;
       case '🐞': return Icons.pest_control; // Ladybug
       case '🧸': return Icons.smart_toy;
+      case '☀️': return Icons.wb_sunny;
+      case '🧺': return Icons.lunch_dining;
       case '📏': return Icons.straighten; // Ruler (Lab)
       case '🌳': return Icons.park; // or Icons.nature
       case '🌲': return Icons.forest; // Pine
@@ -349,19 +381,16 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
          
          // Unlock next level only when BOTH sections are complete
          // Also check if we are at the current unlocked level
-         if (learnDone && gameDone && level.id == _unlockedLevel) {
-           _unlockedLevel++;
-           // Clamp to max levels
-           if (_unlockedLevel > LevelData.levels.length) {
-             _unlockedLevel = LevelData.levels.length; // Maxed out
-           }
+         final currentIndex = _visibleLevels.indexWhere((item) => item.id == level.id);
+         if (learnDone && gameDone && currentIndex == _unlockedLevelIndex) {
+           _unlockedLevelIndex = (_unlockedLevelIndex + 1).clamp(0, _visibleLevels.length - 1);
          }
        });
     }
   }
       
   Widget _buildMap(AppLocalizations localizations) {
-    final levels = LevelData.levels;
+    final levels = _visibleLevels;
     return SingleChildScrollView(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
@@ -410,7 +439,7 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
                     size: Size(double.infinity, _levelPositions.last.dy + 150),
                     painter: MapPathPainter(
                       levelPositions: _levelPositions,
-                      unlockedLevel: _unlockedLevel,
+                      unlockedLevel: _unlockedLevelIndex + 1,
                     ),
                   ),
                   
@@ -419,8 +448,8 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
                     final index = entry.key;
                     final level = entry.value;
                     final position = _levelPositions[index];
-                    final isUnlocked = level.id <= _unlockedLevel;
-                    final isNext = level.id == _unlockedLevel + 1;
+                    final isUnlocked = index <= _unlockedLevelIndex;
+                    final isNext = index == _unlockedLevelIndex;
                     
                     return Positioned(
                       left: position.dx - 45,
@@ -430,8 +459,8 @@ class _PathwayScreenState extends State<PathwayScreen> with SingleTickerProvider
                   }).toList(),
                   
                   // Progress Mascot
-                  if (_unlockedLevel > 0)
-                    _buildMascot(_levelPositions[(_unlockedLevel - 1).clamp(0, levels.length - 1)]),
+                  if (levels.isNotEmpty)
+                    _buildMascot(_levelPositions[_unlockedLevelIndex.clamp(0, levels.length - 1)]),
                 ],
               ),
             ),

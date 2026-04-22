@@ -3,13 +3,11 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:confetti/confetti.dart';
-import 'package:animated_text_kit/animated_text_kit.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:shimmer/shimmer.dart';
 import 'dart:math' as math;
 import 'dart:async';
 
 import '../utils/app_localizations.dart';
+import '../utils/google_fonts.dart';
 import '../utils/measurement_data.dart';
 import '../utils/tts_helper.dart';
 import '../utils/level_data.dart';
@@ -58,6 +56,18 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   String _sliceFeedback = '';
   Color _sliceFeedbackColor = Colors.transparent;
   double _sliceDragAccumulator = 0.0;
+
+  // Ages 3-5 visual games
+  List<BestUnitChallenge> _bestUnitChallenges = [];
+  int _bestUnitIndex = 0;
+  String _bestUnitFeedback = '';
+  Color _bestUnitFeedbackColor = Colors.transparent;
+
+  List<SizeSortRound> _sizeSortRounds = [];
+  int _sizeSortRoundIndex = 0;
+  List<int> _sizeSortSelectedIds = [];
+  String _sizeSortFeedback = '';
+  Color _sizeSortFeedbackColor = Colors.transparent;
 
   
   // Tape Measure State
@@ -512,6 +522,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
 
     if (widget.levelId != null) {
       _currentMode = 'learn';
+      _configureLevelExperience();
     }
 
     if (_currentMode == 'quiz') {
@@ -558,6 +569,175 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   }
 
   double _practiceFromValue = 100;
+
+  void _configureLevelExperience() {
+    if (widget.levelId == null) return;
+
+    final level = LevelData.getLevel(widget.levelId!);
+    if (level.gameMode == 'slicing') {
+      _caughtCount = 0;
+      _selectedInches = 1;
+      _sliceFeedback = '';
+      _sliceFeedbackColor = Colors.transparent;
+      _sliceDragAccumulator = 0.0;
+      _lastSpokenSliceTarget = null;
+      _currentRound = 0;
+      _totalRounds = 5;
+    } else if (level.gameMode == 'best_unit') {
+      _bestUnitChallenges = _buildBestUnitChallenges(level.allowedUnitSymbols);
+      _bestUnitIndex = 0;
+      _currentRound = 0;
+      _totalRounds = _bestUnitChallenges.length;
+      _bestUnitFeedback = '';
+      _bestUnitFeedbackColor = Colors.transparent;
+    } else if (level.gameMode == 'size_sort') {
+      _sizeSortRounds = _buildSizeSortRounds(level.allowedUnitSymbols);
+      _sizeSortRoundIndex = 0;
+      _currentRound = 0;
+      _totalRounds = _sizeSortRounds.length;
+      _sizeSortSelectedIds = [];
+      _sizeSortFeedback = '';
+      _sizeSortFeedbackColor = Colors.transparent;
+    }
+  }
+
+  List<BestUnitChallenge> _buildBestUnitChallenges(List<String> allowedSymbols) {
+    final cmVsMeter = [
+      BestUnitChallenge(
+        emoji: '🌼',
+        objectNameEn: 'flower',
+        objectNameEs: 'flor',
+        promptEn: 'How should we measure this flower?',
+        promptEs: '¿Cómo medimos esta flor?',
+        options: ['cm', 'm'],
+        correctSymbol: 'cm',
+      ),
+      BestUnitChallenge(
+        emoji: '✏️',
+        objectNameEn: 'pencil',
+        objectNameEs: 'lápiz',
+        promptEn: 'Which unit fits this pencil?',
+        promptEs: '¿Qué unidad sirve para este lápiz?',
+        options: ['cm', 'm'],
+        correctSymbol: 'cm',
+      ),
+      BestUnitChallenge(
+        emoji: '🛝',
+        objectNameEn: 'slide',
+        objectNameEs: 'tobogán',
+        promptEn: 'Which unit fits this slide?',
+        promptEs: '¿Qué unidad sirve para este tobogán?',
+        options: ['cm', 'm'],
+        correctSymbol: 'm',
+      ),
+      BestUnitChallenge(
+        emoji: '🌳',
+        objectNameEn: 'tree',
+        objectNameEs: 'árbol',
+        promptEn: 'How should we measure this tree?',
+        promptEs: '¿Cómo medimos este árbol?',
+        options: ['cm', 'm'],
+        correctSymbol: 'm',
+      ),
+      BestUnitChallenge(
+        emoji: '🧸',
+        objectNameEn: 'teddy bear',
+        objectNameEs: 'oso de peluche',
+        promptEn: 'Which unit fits this teddy bear?',
+        promptEs: '¿Qué unidad sirve para este oso de peluche?',
+        options: ['cm', 'm'],
+        correctSymbol: 'cm',
+      ),
+    ];
+
+    final cmVsInch = [
+      BestUnitChallenge(
+        emoji: '🖍️',
+        objectNameEn: 'crayon',
+        objectNameEs: 'crayón',
+        promptEn: 'Which tiny word should we use for this crayon?',
+        promptEs: '¿Qué palabra pequeña usamos para este crayón?',
+        options: ['cm', 'in'],
+        correctSymbol: 'cm',
+      ),
+      BestUnitChallenge(
+        emoji: '🐛',
+        objectNameEn: 'worm',
+        objectNameEs: 'gusano',
+        promptEn: 'Which tiny word fits this worm?',
+        promptEs: '¿Qué palabra pequeña sirve para este gusano?',
+        options: ['cm', 'in'],
+        correctSymbol: 'cm',
+      ),
+      BestUnitChallenge(
+        emoji: '📚',
+        objectNameEn: 'book',
+        objectNameEs: 'libro',
+        promptEn: 'Which tiny word should we use for this book?',
+        promptEs: '¿Qué palabra pequeña usamos para este libro?',
+        options: ['cm', 'in'],
+        correctSymbol: 'in',
+      ),
+      BestUnitChallenge(
+        emoji: '🍎',
+        objectNameEn: 'apple',
+        objectNameEs: 'manzana',
+        promptEn: 'Which tiny word fits this apple?',
+        promptEs: '¿Qué palabra pequeña sirve para esta manzana?',
+        options: ['cm', 'in'],
+        correctSymbol: 'in',
+      ),
+      BestUnitChallenge(
+        emoji: '✏️',
+        objectNameEn: 'pencil',
+        objectNameEs: 'lápiz',
+        promptEn: 'Which tiny word should we use for this pencil?',
+        promptEs: '¿Qué palabra pequeña usamos para este lápiz?',
+        options: ['cm', 'in'],
+        correctSymbol: 'cm',
+      ),
+    ];
+
+    final all = [...cmVsMeter, ...cmVsInch];
+
+    return all.where((challenge) {
+      return challenge.options.every(allowedSymbols.contains) &&
+          allowedSymbols.contains(challenge.correctSymbol);
+    }).toList();
+  }
+
+  List<SizeSortRound> _buildSizeSortRounds(List<String> allowedSymbols) {
+    final unitSymbol = allowedSymbols.contains('m') ? 'm' : allowedSymbols.first;
+    return [
+      SizeSortRound(
+        promptEn: 'Tap from smallest to biggest.',
+        promptEs: 'Toca del más pequeño al más grande.',
+        items: [
+          SizeSortItem(id: 1, emoji: '🐞', nameEn: 'ladybug', nameEs: 'mariquita', value: 2, unitSymbol: 'cm'),
+          SizeSortItem(id: 2, emoji: '✏️', nameEn: 'pencil', nameEs: 'lápiz', value: 15, unitSymbol: 'cm'),
+          SizeSortItem(id: 3, emoji: '🚪', nameEn: 'door', nameEs: 'puerta', value: 2, unitSymbol: unitSymbol),
+        ],
+      ),
+      SizeSortRound(
+        promptEn: 'Tap the toys in size order.',
+        promptEs: 'Toca los juguetes en orden de tamaño.',
+        items: [
+          SizeSortItem(id: 4, emoji: '⚽', nameEn: 'ball', nameEs: 'pelota', value: 22, unitSymbol: 'cm'),
+          SizeSortItem(id: 5, emoji: '🧸', nameEn: 'teddy bear', nameEs: 'oso', value: 40, unitSymbol: 'cm'),
+          SizeSortItem(id: 6, emoji: '🛏️', nameEn: 'bed', nameEs: 'cama', value: 2, unitSymbol: unitSymbol),
+        ],
+      ),
+      SizeSortRound(
+        promptEn: 'Smallest first, biggest last.',
+        promptEs: 'El más pequeño primero y el más grande al final.',
+        items: [
+          SizeSortItem(id: 7, emoji: '🍎', nameEn: 'apple', nameEs: 'manzana', value: 8, unitSymbol: 'cm'),
+          SizeSortItem(id: 8, emoji: '🐕', nameEn: 'dog', nameEs: 'perro', value: 70, unitSymbol: 'cm'),
+          SizeSortItem(id: 9, emoji: '🚗', nameEn: 'car', nameEs: 'carro', value: 4, unitSymbol: unitSymbol),
+        ],
+      ),
+    ];
+  }
 
   // Helper function to get image path for an object
   String _getImagePath(String objectName) {
@@ -1593,6 +1773,18 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
               _buildReviewButton(localizations),
             ],
           );
+          if (_currentMode == 'best_unit' || level.gameMode == 'best_unit') return Stack(
+            children: [
+              _buildBestUnitGame(localizations),
+              _buildReviewButton(localizations),
+            ],
+          );
+          if (_currentMode == 'size_sort' || level.gameMode == 'size_sort') return Stack(
+            children: [
+              _buildSizeSortGame(localizations),
+              _buildReviewButton(localizations),
+            ],
+          );
           if (_currentMode == 'slicing' || level.gameMode == 'slicing') return Stack(
             children: [
               _buildSlicingGame(localizations),
@@ -1759,6 +1951,309 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       );
   }
 
+  Future<void> _handleBestUnitChoice(String symbol, AppLocalizations localizations) async {
+    if (_bestUnitChallenges.isEmpty) return;
+
+    final challenge = _bestUnitChallenges[_bestUnitIndex];
+    final bool isCorrect = symbol == challenge.correctSymbol;
+    final correctUnit = MeasurementData.getUnitBySymbol(challenge.correctSymbol);
+
+    if (isCorrect) {
+      _playCorrectSound();
+      _confettiController.play();
+      if (correctUnit != null) {
+        final unitName = localizations.isEnglish ? correctUnit.nameEn : correctUnit.nameEs;
+        await _speak(unitName, language: localizations.isEnglish ? 'en' : 'es');
+      }
+      setState(() {
+        _score += 20;
+        _bestUnitFeedback = localizations.isEnglish ? 'Yes! Great choice!' : '¡Sí! ¡Muy buena elección!';
+        _bestUnitFeedbackColor = Colors.greenAccent;
+      });
+
+      Future.delayed(const Duration(milliseconds: 900), () {
+        if (!mounted) return;
+        if (_bestUnitIndex + 1 >= _bestUnitChallenges.length) {
+          setState(() {
+            _gameCompleted = true;
+            _currentRound = _bestUnitChallenges.length;
+          });
+          _showLevelCompleteDialog();
+        } else {
+          setState(() {
+            _bestUnitIndex++;
+            _currentRound = _bestUnitIndex;
+            _bestUnitFeedback = '';
+            _bestUnitFeedbackColor = Colors.transparent;
+          });
+        }
+      });
+      return;
+    }
+
+    _playWrongSound();
+    setState(() {
+      _bestUnitFeedback = localizations.isEnglish ? 'Try the other size word!' : '¡Intenta con la otra palabra de tamaño!';
+      _bestUnitFeedbackColor = Colors.orangeAccent;
+    });
+  }
+
+  Future<void> _handleSizeSortTap(SizeSortItem tappedItem, AppLocalizations localizations) async {
+    if (_sizeSortRounds.isEmpty) return;
+
+    final round = _sizeSortRounds[_sizeSortRoundIndex];
+    final orderedItems = [...round.items]..sort((a, b) => a.sizeInCentimeters.compareTo(b.sizeInCentimeters));
+    final expectedId = orderedItems[_sizeSortSelectedIds.length].id;
+
+    if (tappedItem.id == expectedId) {
+      _playCorrectSound();
+      setState(() {
+        _sizeSortSelectedIds = [..._sizeSortSelectedIds, tappedItem.id];
+        _sizeSortFeedback = localizations.isEnglish
+            ? 'Nice! Keep going from small to big.'
+            : '¡Bien! Sigue de pequeño a grande.';
+        _sizeSortFeedbackColor = Colors.greenAccent;
+      });
+
+      if (_sizeSortSelectedIds.length == orderedItems.length) {
+        _confettiController.play();
+        Future.delayed(const Duration(milliseconds: 900), () {
+          if (!mounted) return;
+          if (_sizeSortRoundIndex + 1 >= _sizeSortRounds.length) {
+            setState(() {
+              _score += 30;
+              _gameCompleted = true;
+              _currentRound = _sizeSortRounds.length;
+            });
+            _showLevelCompleteDialog();
+          } else {
+            setState(() {
+              _score += 10;
+              _sizeSortRoundIndex++;
+              _currentRound = _sizeSortRoundIndex;
+              _sizeSortSelectedIds = [];
+              _sizeSortFeedback = '';
+              _sizeSortFeedbackColor = Colors.transparent;
+            });
+          }
+        });
+      }
+      return;
+    }
+
+    _playWrongSound();
+    setState(() {
+      _sizeSortSelectedIds = [];
+      _sizeSortFeedback = localizations.isEnglish
+          ? 'Oops! Start again from the smallest one.'
+          : '¡Ups! Empieza otra vez con el más pequeño.';
+      _sizeSortFeedbackColor = Colors.orangeAccent;
+    });
+  }
+
+  Widget _buildBestUnitGame(AppLocalizations localizations) {
+    if (_bestUnitChallenges.isEmpty) {
+      return const Center(child: CircularProgressIndicator(color: Colors.white));
+    }
+
+    final challenge = _bestUnitChallenges[_bestUnitIndex];
+
+    return SingleChildScrollView(
+      child: Column(
+        children: [
+          const SizedBox(height: 10),
+          Text(
+            localizations.isEnglish ? 'Pick the Best Size Word' : 'Elige la Mejor Palabra de Tamaño',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.fredoka(
+              color: Colors.white,
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 14),
+          _buildGameHeader(localizations),
+          const SizedBox(height: 20),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.95),
+              borderRadius: BorderRadius.circular(28),
+              boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 10, offset: const Offset(0, 6))],
+            ),
+            child: Column(
+              children: [
+                Text(challenge.emoji, style: const TextStyle(fontSize: 90)),
+                const SizedBox(height: 10),
+                Text(
+                  localizations.isEnglish ? challenge.promptEn : challenge.promptEs,
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.comicNeue(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.black87),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  localizations.isEnglish ? challenge.objectNameEn : challenge.objectNameEs,
+                  style: GoogleFonts.fredoka(fontSize: 26, fontWeight: FontWeight.bold, color: const Color(0xFFEF6C00)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          ...challenge.options.map((symbol) {
+            final unit = MeasurementData.getUnitBySymbol(symbol)!;
+            final unitName = localizations.isEnglish ? unit.nameEn : unit.nameEs;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () => _handleBestUnitChoice(symbol, localizations),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: Colors.black87,
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                  ),
+                  child: Text(
+                    '${unit.emoji} $unitName ($symbol)',
+                    style: GoogleFonts.fredoka(fontSize: 24, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            );
+          }),
+          if (_bestUnitFeedback.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: _bestUnitFeedbackColor,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                _bestUnitFeedback,
+                style: GoogleFonts.comicNeue(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSizeSortGame(AppLocalizations localizations) {
+    if (_sizeSortRounds.isEmpty) {
+      return const Center(child: CircularProgressIndicator(color: Colors.white));
+    }
+
+    final round = _sizeSortRounds[_sizeSortRoundIndex];
+    final orderedItems = [...round.items]..sort((a, b) => a.sizeInCentimeters.compareTo(b.sizeInCentimeters));
+
+    return SingleChildScrollView(
+      child: Column(
+        children: [
+          const SizedBox(height: 10),
+          Text(
+            localizations.isEnglish ? 'Tap in Size Order' : 'Toca en Orden de Tamaño',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.fredoka(
+              color: Colors.white,
+              fontSize: 28,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 14),
+          _buildGameHeader(localizations),
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.95),
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  localizations.isEnglish ? round.promptEn : round.promptEs,
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.comicNeue(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.black87),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: orderedItems.take(_sizeSortSelectedIds.length).map((item) {
+                    return Chip(
+                      backgroundColor: Colors.green.shade100,
+                      label: Text('${item.emoji} ${localizations.isEnglish ? item.nameEn : item.nameEs}'),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          ...round.items.map((item) {
+            final bool alreadyPicked = _sizeSortSelectedIds.contains(item.id);
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: Opacity(
+                opacity: alreadyPicked ? 0.45 : 1,
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: alreadyPicked ? null : () => _handleSizeSortTap(item, localizations),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: Colors.black87,
+                      padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 16),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(item.emoji, style: const TextStyle(fontSize: 34)),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Text(
+                            localizations.isEnglish ? item.nameEn : item.nameEs,
+                            style: GoogleFonts.fredoka(fontSize: 24, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        Text(
+                          '${item.value.toStringAsFixed(item.value.truncateToDouble() == item.value ? 0 : 1)} ${item.unitSymbol}',
+                          style: GoogleFonts.comicNeue(fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+          if (_sizeSortFeedback.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: _sizeSortFeedbackColor,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                _sizeSortFeedback,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.comicNeue(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.black87),
+              ),
+            ),
+          const SizedBox(height: 20),
+        ],
+      ),
+    );
+  }
+  
   // --- SLICING GAME (Level 2) ---
   Widget _buildSlicingGame(AppLocalizations localizations) {
     if (_spawnTimer != null && _spawnTimer!.isActive) _spawnTimer!.cancel(); // Ensure no bug timers
@@ -1844,89 +2339,53 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
         ),
         Text(
           localizations.isEnglish
-              ? "Drag the knife to the inch mark, then slice."
-              : "Arrastra el cuchillo a la pulgada y corta.",
+              ? "Tap the number, then slice the pizza."
+              : "Toca el número y luego corta la pizza.",
           style: GoogleFonts.comicNeue(fontSize: 16, color: Colors.white),
         ),
         const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final double trackWidth = constraints.maxWidth * 0.8;
-            final double trackLeft = (constraints.maxWidth - trackWidth) / 2;
-            final double handleX = trackLeft + (trackWidth * ((selectedInches - 1) / 4));
-            return SizedBox(
-              height: 70,
-              child: Stack(
-                children: [
-                  Positioned(
-                    left: trackLeft,
-                    top: 30,
-                    child: Container(
-                      width: trackWidth,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 12,
+          children: List.generate(5, (i) {
+            final int inchValue = i + 1;
+            final bool isSelected = selectedInches == inchValue;
+            return GestureDetector(
+              onTap: () {
+                setState(() {
+                  _selectedInches = inchValue;
+                });
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  color: isSelected ? Colors.orange : Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: Colors.white, width: 3),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.18),
+                      blurRadius: 6,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Center(
+                  child: Text(
+                    '$inchValue"',
+                    style: GoogleFonts.fredoka(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                      color: isSelected ? Colors.white : Colors.deepOrange,
                     ),
                   ),
-                  ...List.generate(5, (i) {
-                    final double x = trackLeft + (trackWidth * (i / 4));
-                    return Positioned(
-                      left: x - 1,
-                      top: 18,
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 2,
-                            height: 14,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            '${i + 1}"',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                  Positioned(
-                    left: handleX - 14,
-                    top: 14,
-                    child: GestureDetector(
-                      onPanUpdate: (details) {
-                        _sliceDragAccumulator += details.delta.dx;
-                        const double stepThreshold = 32.0;
-                        if (_sliceDragAccumulator.abs() < stepThreshold) return;
-                        final int direction = _sliceDragAccumulator > 0 ? 1 : -1;
-                        _sliceDragAccumulator = 0.0;
-                        final int nextValue = (_selectedInches + direction).clamp(1, 5);
-                        if (nextValue != _selectedInches) {
-                          setState(() {
-                            _selectedInches = nextValue;
-                          });
-                        }
-                      },
-                      onPanEnd: (_) {
-                        _sliceDragAccumulator = 0.0;
-                      },
-                      child: Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: Colors.orange,
-                          shape: BoxShape.circle,
-                          boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
-                        ),
-                        child: const Icon(Icons.drag_indicator, color: Colors.white, size: 18),
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             );
-          },
+          }),
         ),
         const SizedBox(height: 12),
         ElevatedButton.icon(
@@ -3623,6 +4082,60 @@ class Gate {
     required this.requiredValue,
     required this.requiredUnit,
     required this.id,
+  });
+}
+
+class BestUnitChallenge {
+  final String emoji;
+  final String objectNameEn;
+  final String objectNameEs;
+  final String promptEn;
+  final String promptEs;
+  final List<String> options;
+  final String correctSymbol;
+
+  BestUnitChallenge({
+    required this.emoji,
+    required this.objectNameEn,
+    required this.objectNameEs,
+    required this.promptEn,
+    required this.promptEs,
+    required this.options,
+    required this.correctSymbol,
+  });
+}
+
+class SizeSortItem {
+  final int id;
+  final String emoji;
+  final String nameEn;
+  final String nameEs;
+  final double value;
+  final String unitSymbol;
+
+  SizeSortItem({
+    required this.id,
+    required this.emoji,
+    required this.nameEn,
+    required this.nameEs,
+    required this.value,
+    required this.unitSymbol,
+  });
+
+  double get sizeInCentimeters {
+    return MeasurementData.convert(value, unitSymbol, 'cm');
+  }
+}
+
+class SizeSortRound {
+  final String promptEn;
+  final String promptEs;
+  final List<SizeSortItem> items;
+
+  SizeSortRound({
+    required this.promptEn,
+    required this.promptEs,
+    required this.items,
   });
 }
 

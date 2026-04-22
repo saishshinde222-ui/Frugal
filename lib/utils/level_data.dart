@@ -1,5 +1,3 @@
-import 'measurement_data.dart';
-
 class Level {
   final int id;
   final String worldTitleEn;
@@ -14,6 +12,7 @@ class Level {
   final List<String> allowedUnitSymbols;
   final String icon;
   final int difficulty; // 1-5
+  final String ageGroup;
 
   Level({
     required this.id,
@@ -29,6 +28,7 @@ class Level {
     required this.allowedUnitSymbols,
     required this.icon,
     this.difficulty = 1,
+    this.ageGroup = 'all',
   });
 }
 
@@ -49,6 +49,7 @@ class LevelData {
       allowedUnitSymbols: ['cm'],
       icon: '🐜',
       difficulty: 1,
+      ageGroup: '3-5',
     ),
     Level(
       id: 2,
@@ -64,6 +65,7 @@ class LevelData {
       allowedUnitSymbols: ['in'],
       icon: '🍕', 
       difficulty: 1,
+      ageGroup: '3-5',
     ),
     Level(
       id: 3,
@@ -79,26 +81,76 @@ class LevelData {
       allowedUnitSymbols: ['cm', 'in'],
       icon: '🐞',
       difficulty: 1,
+      ageGroup: '3-5',
     ),
     Level(
       id: 4,
       worldTitleEn: 'Bug Garden',
       worldTitleEs: 'Jardín de Bichos',
-      titleEn: 'Tiny Ruler Lab',
-      titleEs: 'Laboratorio de Regla',
-      instructionEn: 'Practice measuring everything!',
-      instructionEs: '¡Practica midiéndolo todo!',
-      learnContentEn: '📏 Welcome to the Measurement Lab! You\'re a real scientist now! 👩‍🔬\n\nIn this lab, YOU get to practice converting between centimeters and inches. Use your measuring skills to solve puzzles!\n\nRemember: Both units measure the same things, just in different ways. Let\'s experiment!',
-      learnContentEs: '📏 ¡Bienvenido al Laboratorio de Medidas! ¡Ahora eres un científico de verdad! 👩‍🔬\n\nEn este laboratorio, TÚ practicas convirtiendo entre centímetros y pulgadas. ¡Usa tus habilidades para resolver acertijos!\n\nRecuerda: Ambas unidades miden lo mismo, solo de formas diferentes. ¡Experimentemos!',
-      gameMode: 'lab', 
+      titleEn: 'Tiny Choice Time',
+      titleEs: 'Hora de Elegir',
+      instructionEn: 'Tap the best tiny measuring word.',
+      instructionEs: 'Toca la mejor palabra para medir cosas pequeñas.',
+      learnContentEn: '📏 Tiny things can be measured in centimeters or inches.\n\nBoth are good for small objects like crayons, bugs, and books.\n\nLet\'s look at each object and choose the best tiny measuring word together!',
+      learnContentEs: '📏 Las cosas pequeñas se pueden medir en centímetros o pulgadas.\n\nLas dos sirven para objetos pequeños como crayones, bichitos y libros.\n\n¡Miremos cada objeto y elijamos juntos la mejor palabra para medirlo!',
+      gameMode: 'best_unit',
       allowedUnitSymbols: ['cm', 'in'],
       icon: '📏',
       difficulty: 1,
+      ageGroup: '3-5',
+    ),
+    Level(
+      id: 5,
+      worldTitleEn: 'Sunny Park',
+      worldTitleEs: 'Parque Soleado',
+      titleEn: 'Big or Small?',
+      titleEs: '¿Grande o Pequeño?',
+      instructionEn: 'Tap the best unit for each object.',
+      instructionEs: 'Toca la mejor unidad para cada objeto.',
+      learnContentEn: '☀️ Welcome to Sunny Park! Some things are tiny like a flower, and some things are big like a slide.\n\nWhen something is small, we use centimeters. When something is big, we use meters.\n\nLet\'s pick the best measuring word together!',
+      learnContentEs: '☀️ ¡Bienvenido al Parque Soleado! Algunas cosas son pequeñitas como una flor, y otras son grandes como un tobogán.\n\nCuando algo es pequeño, usamos centímetros. Cuando algo es grande, usamos metros.\n\n¡Vamos a elegir juntos la mejor palabra para medir!',
+      gameMode: 'best_unit',
+      allowedUnitSymbols: ['cm', 'm'],
+      icon: '☀️',
+      difficulty: 1,
+      ageGroup: '3-5',
+    ),
+    Level(
+      id: 6,
+      worldTitleEn: 'Toy Box Town',
+      worldTitleEs: 'Ciudad de Juguetes',
+      titleEn: 'Small to Big',
+      titleEs: 'De Pequeño a Grande',
+      instructionEn: 'Tap the toys from smallest to biggest.',
+      instructionEs: 'Toca los juguetes del más pequeño al más grande.',
+      learnContentEn: '🧸 In Toy Box Town, we line up toys from the tiniest to the biggest.\n\nFirst comes the smallest toy, then the middle-sized toy, and then the biggest toy.\n\nLet\'s make neat little size lines!',
+      learnContentEs: '🧸 En la Ciudad de Juguetes, alineamos los juguetes del más pequeño al más grande.\n\nPrimero va el juguete más pequeño, luego el mediano, y después el más grande.\n\n¡Hagamos lindas filas de tamaños!',
+      gameMode: 'size_sort',
+      allowedUnitSymbols: ['cm', 'm'],
+      icon: '🧸',
+      difficulty: 1,
+      ageGroup: '3-5',
+    ),
+    Level(
+      id: 7,
+      worldTitleEn: 'Garden Picnic',
+      worldTitleEs: 'Picnic del Jardín',
+      titleEn: 'Snack Match',
+      titleEs: 'Empareja la Merienda',
+      instructionEn: 'Match the picnic snacks to their tiny sizes.',
+      instructionEs: 'Empareja las meriendas del picnic con sus tamaños pequeñitos.',
+      learnContentEn: '🧺 Picnic time! Apples, sandwiches, and juice boxes are all easy to measure with small units.\n\nWe can use centimeters and inches for snack-sized things.\n\nLet\'s match the picnic goodies to their sizes!',
+      learnContentEs: '🧺 ¡Hora de picnic! Las manzanas, los sándwiches y las cajitas de jugo se miden bien con unidades pequeñas.\n\nPodemos usar centímetros y pulgadas para cosas del tamaño de una merienda.\n\n¡Vamos a emparejar las delicias del picnic con sus tamaños!',
+      gameMode: 'matching',
+      allowedUnitSymbols: ['cm', 'in'],
+      icon: '🧺',
+      difficulty: 1,
+      ageGroup: '3-5',
     ),
 
     // --- World 2: Magic Forest (Medium) ---
     Level(
-      id: 5,
+      id: 8,
       worldTitleEn: 'Magic Forest',
       worldTitleEs: 'Bosque Mágico',
       titleEn: 'Meet the Meter',
@@ -111,9 +163,10 @@ class LevelData {
       allowedUnitSymbols: ['m'],
       icon: '🌲', 
       difficulty: 2,
+      ageGroup: '6-8',
     ),
     Level(
-      id: 6,
+      id: 9,
       worldTitleEn: 'Magic Forest',
       worldTitleEs: 'Bosque Mágico',
       titleEn: 'Meet the Foot',
@@ -126,9 +179,10 @@ class LevelData {
       allowedUnitSymbols: ['ft'],
       icon: '👞',
       difficulty: 2,
+      ageGroup: '6-8',
     ),
     Level(
-      id: 7,
+      id: 10,
       worldTitleEn: 'Magic Forest',
       worldTitleEs: 'Bosque Mágico',
       titleEn: 'Forest Ranger',
@@ -141,9 +195,10 @@ class LevelData {
       allowedUnitSymbols: ['m', 'ft', 'yd'],
       icon: '🦊',
       difficulty: 2,
+      ageGroup: '6-8',
     ),
     Level(
-      id: 8,
+      id: 11,
       worldTitleEn: 'Magic Forest',
       worldTitleEs: 'Bosque Mágico',
       titleEn: 'Tree Measuring Lab',
@@ -156,11 +211,12 @@ class LevelData {
       allowedUnitSymbols: ['m', 'ft', 'yd'],
       icon: '🧪',
       difficulty: 2,
+      ageGroup: '6-8',
     ),
 
     // --- World 3: Star Galaxy (Huge) ---
     Level(
-      id: 9,
+      id: 12,
       worldTitleEn: 'Star Galaxy',
       worldTitleEs: 'Galaxia de Estrellas',
       titleEn: 'Space Distances',
@@ -173,9 +229,10 @@ class LevelData {
       allowedUnitSymbols: ['km', 'mi'],
       icon: '🚀',
       difficulty: 3,
+      ageGroup: '9-12',
     ),
     Level(
-      id: 10,
+      id: 13,
       worldTitleEn: 'Star Galaxy',
       worldTitleEs: 'Galaxia de Estrellas',
       titleEn: 'Galaxy Quest',
@@ -188,9 +245,10 @@ class LevelData {
       allowedUnitSymbols: ['km', 'mi'],
       icon: '🪐',
       difficulty: 3,
+      ageGroup: '9-12',
     ),
     Level(
-      id: 11,
+      id: 14,
       worldTitleEn: 'Star Galaxy',
       worldTitleEs: 'Galaxia de Estrellas',
       titleEn: 'Universal Master',
@@ -203,6 +261,7 @@ class LevelData {
       allowedUnitSymbols: ['km', 'mi', 'm', 'cm', 'in', 'ft'],
       icon: '🎓',
       difficulty: 3,
+      ageGroup: '9-12',
     ),
   ];
 
