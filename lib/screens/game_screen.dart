@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter_tts/flutter_tts.dart';
+
 import 'package:confetti/confetti.dart';
 import 'dart:math' as math;
 import 'dart:async';
@@ -26,7 +26,6 @@ class GameScreen extends StatefulWidget {
 
 class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   final AudioPlayer _audioPlayer = AudioPlayer();
-  final FlutterTts _flutterTts = FlutterTts();
   
   String _currentMode = 'learn';
   
@@ -99,45 +98,18 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   late ConfettiController _confettiController;
   
   Future<void> _initializeTts() async {
-    try {
-      await _flutterTts.setLanguage("en-US");
-      await _flutterTts.setSpeechRate(0.5);
-      await _flutterTts.setVolume(1.0);
-      await _flutterTts.setPitch(1.0);
-      _ttsInitialized = true;
-    } catch (e) {
-      print('TTS initialization error: $e');
-      _ttsInitialized = false;
-    }
+    _ttsInitialized = true;
   }
   
   bool _isSpeaking = false;
   
   Future<void> _speak(String text, {String? language, bool interrupt = false}) async {
-    if (_isSpeaking && !interrupt) return; // Prevent multiple simultaneous calls
+    if (_isSpeaking && !interrupt) return;
+    if (text.trim().isEmpty) return;
     
     try {
-      final normalized = text.toLowerCase();
-      final hasNumber = RegExp(r'[0-9]').hasMatch(normalized);
-      final hasInchWord = normalized.contains('inch') || normalized.contains('pulgad');
-      final hasCmWord = normalized.contains('cm') ||
-          normalized.contains('centim') ||
-          normalized.contains('centím');
-      if (!hasNumber || !(hasInchWord || hasCmWord)) return;
-      if (interrupt) {
-        _isSpeaking = false;
-        try {
-          await _flutterTts.stop();
-        } catch (e) {
-          // Ignore stop errors - TTS is optional
-        }
-      }
       _isSpeaking = true;
-      
-      // Try web SpeechSynthesis first (more reliable on web)
       await TtsHelper.speak(text, language: language);
-      
-      // Wait a bit before allowing next speech
       await Future.delayed(const Duration(milliseconds: 100));
     } catch (e) {
       // Silently fail - TTS is optional
@@ -159,7 +131,6 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   }
   
   Future<void> _speakUnit(double value, MeasurementUnit unit, AppLocalizations localizations) async {
-    if (unit.symbol != 'in' && unit.symbol != 'cm') return;
     final unitName = localizations.isEnglish ? unit.nameEn : unit.nameEs;
     // Handle pluralization
     String pluralUnit;
@@ -438,6 +409,15 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
   bool _gateOpen = false;
   bool _roundComplete = false;
   
+  // Animal Long Jump State
+  int _longJumpTargetValue = 2;
+  String _longJumpTargetUnit = 'yd';
+  Map<String, dynamic> _longJumpAnimal = {'emoji': '🐸', 'nameEn': 'Frog', 'nameEs': 'Rana'};
+  double _longJumpSelectedValue = 0.0;
+  String _longJumpFeedback = '';
+  Color _longJumpFeedbackColor = Colors.transparent;
+  bool _longJumpIsJumping = false;
+  
   // Practice mode variables
   final TextEditingController _practiceValueController = TextEditingController(text: '100');
   String _practiceFromUnit = 'cm';
@@ -545,7 +525,7 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     _audioPlayer.dispose();
     _spawnTimer?.cancel(); // Cancel timer
     _practiceValueController.dispose();
-    _flutterTts.stop();
+    // TTS cleanup handled by TtsHelper
     super.dispose();
   }
 
@@ -598,6 +578,17 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
       _sizeSortSelectedIds = [];
       _sizeSortFeedback = '';
       _sizeSortFeedbackColor = Colors.transparent;
+    } else if (level.gameMode == 'long_jump') {
+      _longJumpSelectedValue = 0.0;
+      _longJumpFeedback = '';
+      _longJumpFeedbackColor = Colors.transparent;
+      _longJumpIsJumping = false;
+      _currentRound = 0;
+      _totalRounds = 3;
+      // We will generate the round after build or via a dedicated method
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _generateNewLongJumpRound(level.allowedUnitSymbols);
+      });
     }
   }
 
@@ -1788,6 +1779,12 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
           if (_currentMode == 'slicing' || level.gameMode == 'slicing') return Stack(
             children: [
               _buildSlicingGame(localizations),
+              _buildReviewButton(localizations),
+            ],
+          );
+          if (_currentMode == 'long_jump' || level.gameMode == 'long_jump') return Stack(
+            children: [
+              _buildLongJumpGame(localizations),
               _buildReviewButton(localizations),
             ],
           );
@@ -3655,6 +3652,251 @@ class _GameScreenState extends State<GameScreen> with TickerProviderStateMixin {
     );
   }
 
+  void _generateNewLongJumpRound(List<String> allowedSymbols) {
+    final animals = [
+      {'emoji': '🐸', 'nameEn': 'Frog', 'nameEs': 'Rana'},
+      {'emoji': '🐰', 'nameEn': 'Rabbit', 'nameEs': 'Conejo'},
+      {'emoji': '🦌', 'nameEn': 'Deer', 'nameEs': 'Ciervo'},
+      {'emoji': '🦊', 'nameEn': 'Fox', 'nameEs': 'Zorro'},
+      {'emoji': '🦗', 'nameEn': 'Grasshopper', 'nameEs': 'Saltamontes'},
+    ];
+    _longJumpAnimal = animals[_random.nextInt(animals.length)];
+    _longJumpTargetUnit = allowedSymbols[_random.nextInt(allowedSymbols.length)];
+    if (_longJumpTargetUnit == 'yd') {
+      _longJumpTargetValue = 1 + _random.nextInt(3); // 1 to 3 yards
+    } else {
+      _longJumpTargetValue = 2 + _random.nextInt(8); // 2 to 9 feet
+    }
+    _longJumpSelectedValue = 0.0;
+    _longJumpFeedback = '';
+    _longJumpFeedbackColor = Colors.transparent;
+    _longJumpIsJumping = false;
+    
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final localizations = AppLocalizations.of(context);
+      final animalName = localizations.isEnglish ? _longJumpAnimal['nameEn'] : _longJumpAnimal['nameEs'];
+      
+      final unit = MeasurementData.getUnitBySymbol(_longJumpTargetUnit);
+      String unitName = '';
+      if (unit != null) {
+        if (localizations.isEnglish) {
+          unitName = _longJumpTargetValue == 1 ? unit.nameEn : unit.nameEn + 's';
+        } else {
+          unitName = _longJumpTargetValue == 1 ? unit.nameEs : unit.nameEs + 's';
+        }
+      }
+      
+      final text = localizations.isEnglish 
+          ? 'The $animalName jumps $_longJumpTargetValue $unitName!'
+          : '¡El $animalName salta $_longJumpTargetValue $unitName!';
+      _speak(text, language: localizations.isEnglish ? 'en' : 'es');
+    });
+  }
+
+  Future<void> _onLongJumpAttempt(AppLocalizations localizations) async {
+    final int selectedInt = _longJumpSelectedValue.round();
+    setState(() {
+      _longJumpIsJumping = true;
+    });
+    
+    // Simple animation delay for "jumping" effect
+    await Future.delayed(const Duration(milliseconds: 500));
+    
+    if (selectedInt == _longJumpTargetValue) {
+      _playCorrectSound();
+      _confettiController.play();
+      _speak(
+        localizations.isEnglish ? 'Perfect jump!' : '¡Salto perfecto!',
+        language: localizations.isEnglish ? 'en' : 'es'
+      );
+      setState(() {
+        _longJumpFeedback = localizations.isEnglish ? 'Perfect!' : '¡Perfecto!';
+        _longJumpFeedbackColor = Colors.greenAccent;
+      });
+      
+      await Future.delayed(const Duration(seconds: 2));
+      if (!mounted) return;
+      
+      setState(() {
+        _currentRound++;
+      });
+      
+      if (_currentRound >= _totalRounds) {
+        _gameCompleted = true;
+        _showLevelCompleteDialog();
+      } else {
+        final level = LevelData.getLevel(widget.levelId!);
+        _generateNewLongJumpRound(level.allowedUnitSymbols);
+      }
+    } else {
+      _playWrongSound();
+      _speak(
+        localizations.isEnglish ? 'Oops, try again!' : '¡Uy, intenta de nuevo!',
+        language: localizations.isEnglish ? 'en' : 'es'
+      );
+      setState(() {
+        _longJumpFeedback = localizations.isEnglish ? 'Try again!' : '¡Intenta de nuevo!';
+        _longJumpFeedbackColor = Colors.orangeAccent;
+        _longJumpIsJumping = false;
+      });
+    }
+  }
+
+  Widget _buildLongJumpGame(AppLocalizations localizations) {
+    final unit = MeasurementData.getUnitBySymbol(_longJumpTargetUnit);
+    String unitName = '';
+    if (unit != null) {
+      if (localizations.isEnglish) {
+        unitName = _longJumpTargetValue == 1 ? unit.nameEn : unit.nameEn + 's';
+      } else {
+        unitName = _longJumpTargetValue == 1 ? unit.nameEs : unit.nameEs + 's';
+      }
+    }
+    
+    final animalName = localizations.isEnglish ? _longJumpAnimal['nameEn'] : _longJumpAnimal['nameEs'];
+    final promptText = localizations.isEnglish 
+        ? 'The $animalName jumps $_longJumpTargetValue $unitName!'
+        : '¡El $animalName salta $_longJumpTargetValue $unitName!';
+        
+    final maxValue = _longJumpTargetUnit == 'yd' ? 5.0 : 10.0;
+    
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        // Prompt
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.9),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: [BoxShadow(color: Colors.black12, blurRadius: 10)],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_longJumpAnimal['emoji'], style: const TextStyle(fontSize: 40)),
+              const SizedBox(width: 15),
+              Text(
+                promptText,
+                style: GoogleFonts.fredoka(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.blue.shade800),
+              ),
+              IconButton(
+                icon: const Icon(Icons.volume_up, color: Colors.blue),
+                onPressed: () => _speak(promptText, language: localizations.isEnglish ? 'en' : 'es'),
+              )
+            ],
+          ),
+        ),
+        
+        const SizedBox(height: 40),
+        
+        // Track / Number Line
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.brown.shade100,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.brown.shade400, width: 4),
+          ),
+          child: Column(
+            children: [
+              // Animal Position
+              SizedBox(
+                height: 60,
+                child: Stack(
+                  children: [
+                    AnimatedPositioned(
+                      duration: const Duration(milliseconds: 500),
+                      curve: Curves.easeOutQuad,
+                      left: _longJumpIsJumping 
+                          ? (_longJumpSelectedValue / maxValue) * (MediaQuery.of(context).size.width - 120) 
+                          : 0,
+                      child: Text(_longJumpAnimal['emoji'], style: const TextStyle(fontSize: 50)),
+                    ),
+                  ],
+                ),
+              ),
+              
+              // Slider
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  activeTrackColor: Colors.green,
+                  inactiveTrackColor: Colors.brown.shade300,
+                  thumbColor: Colors.green.shade800,
+                  overlayColor: Colors.green.withOpacity(0.2),
+                  trackHeight: 15,
+                  valueIndicatorTextStyle: GoogleFonts.comicNeue(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                child: Slider(
+                  value: _longJumpSelectedValue,
+                  min: 0,
+                  max: maxValue,
+                  divisions: maxValue.toInt(),
+                  label: '${_longJumpSelectedValue.round()} ${unit?.symbol}',
+                  onChanged: _longJumpIsJumping ? null : (value) {
+                    setState(() {
+                      _longJumpSelectedValue = value;
+                      _longJumpFeedback = '';
+                      _longJumpFeedbackColor = Colors.transparent;
+                    });
+                  },
+                ),
+              ),
+              
+              // Ticks and Labels
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: List.generate((maxValue + 1).toInt(), (index) => 
+                  Text('$index', style: GoogleFonts.comicNeue(fontWeight: FontWeight.bold, color: Colors.brown.shade800))
+                ),
+              )
+            ],
+          ),
+        ),
+        
+        const SizedBox(height: 30),
+        
+        // Jump Button
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.orange,
+            padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(30)),
+            elevation: 5,
+          ),
+          onPressed: _longJumpIsJumping ? null : () => _onLongJumpAttempt(localizations),
+          child: Text(
+            localizations.isEnglish ? 'JUMP!' : '¡SALTAR!',
+            style: GoogleFonts.fredoka(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white),
+          ),
+        ),
+        
+        const SizedBox(height: 20),
+        
+        // Feedback Text
+        if (_longJumpFeedback.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+            decoration: BoxDecoration(
+              color: _longJumpFeedbackColor.withOpacity(0.2),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: _longJumpFeedbackColor, width: 2),
+            ),
+            child: Text(
+              _longJumpFeedback,
+              style: GoogleFonts.comicNeue(
+                fontSize: 24, 
+                fontWeight: FontWeight.bold,
+                color: _longJumpFeedbackColor == Colors.greenAccent ? Colors.green.shade800 : Colors.orange.shade900,
+              ),
+            ),
+          ).animate().scale(duration: 300.ms, curve: Curves.easeOutBack),
+      ],
+    );
+  }
+
 }
 
 // Expandable Unit Card Widget
@@ -3826,6 +4068,8 @@ class _ExpandableUnitCardState extends State<_ExpandableUnitCard> {
       ],
     );
   }
+
+
 }
 
 // Comparison Tool Widget
